@@ -1,0 +1,102 @@
+@startuml
+!theme plain
+skinparam backgroundColor #FFFFFF
+skinparam shadowing false
+skinparam defaultFontSize 12
+skinparam activityFontSize 10
+skinparam activityBackgroundColor #E8F4FD
+skinparam activityBorderColor #2E86AB
+skinparam activityFontColor #000000
+skinparam noteBackgroundColor #FFF2CC
+skinparam noteBorderColor #D6B656
+
+title SODAA - Speech & Safety Flow (Simple Flowchart)
+
+start
+
+partition "MainActivity" {
+  :Receive a short guidance request (text);
+  :Is the scene very dark?;
+}
+if (yes) then (yes)
+  partition "MainActivity" {
+    :Is the requested message about darkness?;
+  }
+  if (yes) then (yes)
+    partition "TextToSpeech" {
+      :Interrupt any current speech and say: "Low light detected, please be careful";
+    }
+    stop
+  else (no)
+    partition "MainActivity" {
+      :Do not speak other messages while darkness warning is active;
+      :Queue or discard non-darkness requests for now;
+    }
+    stop
+  endif
+else (no)
+endif
+
+partition "MainActivity" {
+  :Does SCRP provide an override message?;
+  note right
+  SCRP integrates detections and depth to enforce safety.
+  If an override exists, it has higher priority than
+  normal navigation guidance and is spoken immediately.
+  end note
+}
+if (yes) then (yes)
+  partition "TextToSpeech" {
+    :Speak SCRP override immediately (short and clear);
+  }
+  stop
+else (no)
+endif
+
+partition "MainActivity" {
+  :Is there a global speech cooldown active?;
+}
+if (yes) then (yes)
+  partition "TextToSpeech" {
+    :Put the message into a queue to speak later;
+  }
+  stop
+else (no)
+endif
+
+partition "MainActivity" {
+  :Is there a recent speak event for this same object (per-object cooldown)?;
+}
+if (yes) then (yes)
+  partition "MainActivity" {
+    :Skip repeating guidance for that object now;
+  }
+  stop
+else (no)
+endif
+
+partition "TextToSpeech" {
+  :Is TTS initialized and not currently speaking?;
+}
+if (yes) then (yes)
+  partition "TextToSpeech" {
+    :Speak the guidance immediately in a short clear sentence;
+  }
+  partition "MainActivity" {
+    :Update last-spoken timestamps and cooldown flags for that object and global timer;
+    note right
+    Coordination:
+    - MainActivity manages queue and cooldowns.
+    - Darkness state suppresses non-darkness items.
+    - SCRP overrides bypass normal selection logic.
+    end note
+  }
+else (no)
+  partition "TextToSpeech" {
+    :Add the guidance to a queue to speak when TTS is ready or finished;
+  }
+endif
+
+stop
+
+@enduml

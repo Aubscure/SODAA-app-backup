@@ -1,0 +1,55 @@
+SODAA - Figure C: Guidance Decision Matrix Flow (Lateral Navigation)
+
+Purpose
+- Explain how the app decides to say "move left", "move right", "stop", or a simple alert, based on where objects are and how close they are.
+
+Inputs
+- Object positions from detection (center, left, right, above, below).
+- Distances from depth (meters) for key objects.
+
+Regions (Simple Definitions)
+- Left: left third of the view.
+- Center: middle third of the view.
+- Right: right third of the view.
+- Above: top 15% of the view.
+- Below: bottom 15% of the view.
+
+Flow
+1) Are there objects in the center?
+   - YES → List the center objects briefly (e.g., "person 1.8 m").
+     - If right is blocked and left is clear → Say "move left".
+     - If left is blocked and right is clear → Say "move right".
+     - If both sides are clear → Say "move left or right".
+     - If both sides are blocked →
+       - If a center object is very close (about ≤ 1.0 m), say "Stop, [object] very close".
+       - Else say "[object] ahead".
+   - NO → Continue to side checks.
+
+2) Only left is blocked (right is clear)
+   - Briefly name left-side objects if available.
+   - Say "[object-left], move right".
+
+3) Only right is blocked (left is clear)
+   - Briefly name right-side objects if available.
+   - Say "[object-right], move left".
+
+4) Objects above
+   - Briefly name above objects if available.
+   - Say the object names (no lateral move needed).
+
+5) Objects below
+   - Briefly name below objects if available.
+   - Say the object names (no lateral move needed).
+
+6) No significant obstacles
+   - Guidance may remain quiet or allow a separate message like "Path clear".
+
+Safety and Practical Behavior
+- Distances come from the depth model (MiDaS) and help decide when to stop.
+- Cooldowns prevent repeating the same advice too often.
+- If a critical proximity is detected by depth alone (very close), the app can announce a critical warning even without a detection in the same moment.
+
+Models and Labels
+- Uses YOLOv8 TFLite (assets, e.g., new_best_float32.tflite) for object positions and names.
+- Uses labels from model metadata or the labels file in assets (example_label_file.txt) when needed.
+- Uses MiDaS TFLite (assets, e.g., Midas-V2_w8a8.tflite) for distances.

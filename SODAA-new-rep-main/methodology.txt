@@ -1,0 +1,402 @@
+Methodology: Android YOLOv8 Detector with Depth, Voice Guidance, and Safety
+
+1) Objective
+- Build an Android app that detects objects on‑device (YOLOv8), estimates depth from a single camera image, and speaks clear guidance (turn left/right, stop). Keep users safe in dark scenes and near walls.
+
+2) First Experiments (COCO8)
+- We first trained and tested YOLOv8 on the default COCO8 sample dataset. This validated the end‑to‑end flow (train → export → Android) and confirmed correct labels, shapes, and performance.
+
+3) Reuse of Android YOLO Module (Attribution and Licenses)
+- We reused an existing Android YOLOv8 TFLite module instead of writing a detector from scratch:
+  - Module used: `https://github.com/surendramaran/YOLO/tree/main/YOLOv8-Object-Detector-Android-Tflite`
+  - Repository: `https://github.com/surendramaran/YOLO`
+  - License (from LICDENSE.md in the repo): Creative Commons Attribution 4.0 International (CC BY 4.0)
+    - You may share and adapt, including commercially, with attribution to: Surendra Maran (`https://github.com/surendramaran`)
+    - Full license: `https://creativecommons.org/licenses/by/4.0/`
+  - Note: YOLOv8/9/10/11 model families are under AGPL; follow those terms for the model weights/code.
+
+How we integrated it:
+- Placed our `.tflite` models in `app/src/main/assets/`.
+- Updated model path and labels in `Constants.kt`.
+
+Code reference (model + labels path):
+```1:6:app/src/main/java/com/surendramaran/yolov8tflite/Constants.kt
+object Constants {
+    const val MODEL_PATH = "yolo_new_customDatasets_16.tflite"
+    val LABELS_PATH: String? = "example_label_file.txt"
+}
+```
+
+4) Exporting Our Custom YOLOv8 Model
+- After COCO8, we trained our own dataset and exported TFLite variants (float32/float16/int8) to balance speed and accuracy.
+- We selected the model and set its path in `Constants.kt`.
+
+5) Screen Regions: Left / Center / Right (+ Above / Below)
+- We tagged each detection with a simple region so guidance is clear (“move left” if the object is on the right).
+- The region tagging is done during post‑processing of YOLO outputs.
+
+Code reference (region tagging in post‑processing):
+```181:231:app/src/main/java/com/surendramaran/yolov8tflite/Detector.kt
+// Normalize boundaries and assign: above, below, left, right, center
+val position = when {
+    y2 < aboveHeightNormalized -> "above"
+    y1 > 1f - belowHeightNormalized -> "below"
+    x2 < leftWidthNormalized -> "left"
+    x1 > 1f - rightWidthNormalized -> "right"
+    else -> "center"
+}
+val labeledPosition = "$clsName-$position"
+```
+
+6) Google TTS (Text‑to‑Speech)
+- We added TTS to speak navigation guidance. It supports priority (can interrupt for urgent alerts) and a queue with cooldown to avoid chatter.
+
+Code reference (TTS speaking and priority handling):
+```397:455:app/src/main/java/com/surendramaran/yolov8tflite/MainActivity.kt
+private fun speakGuidance(guidance: String, objectId: String? = null, priority: Int = 0) {
+    // high priority can interrupt; normal is queued/debounced
+    tts.speak(guidance, TextToSpeech.QUEUE_FLUSH, null, "GUIDANCE")
+}
+```
+
+7) Object Guidance Conditions (only objects; not path‑clear, wall, or darkness)
+- We use simple, clear rules based on the regions and approximate distance:
+- If something is below: say “stop immediately”.
+- If something is above and the sides are clear: say “lower your head”.
+- If the closest object is extremely near (< 0.5 m): say it is “very close, stop!”.
+- If left is occupied and right is clear:
+  - If center is clear → say “move right”.
+  - If center is also occupied → say “move further right”.
+- If right is occupied and left is clear:
+  - If center is clear → say “move left”.
+  - If center is also occupied → say “move further left”.
+- If center is occupied:
+  - If both sides clear → say “move left or right”.
+  - If only left clear → say “move left”.
+  - If only right clear → say “move right”.
+  - If neither side clear → say “blocking path, stop”.
+- If left and right are occupied but center is not:
+  - We check center depth to decide if forward is okay (this later ties in with wall/darkness safety; path‑clear specifics are documented later).
+
+Code reference (object‑based guidance rules):
+```645:787:app/src/main/java/com/surendramaran/yolov8tflite/MainActivity.kt
+private fun generateNavigationGuidance(...): String? {
+    // above/below priority
+    // closest-object near-stop check
+    // left/right/center combinations → move left/right/further
+    // default: no specific guidance
+}
+```
+
+8) Monocular Depth (simple words) and Integration
+- We estimate relative depth from a single camera image (monocular). The model looks at the picture’s patterns (size, texture, perspective) to guess what is nearer or farther.
+- The code loads the depth model, resizes input, runs the network, and returns a raw depth map (2D array of floats).
+
+Code references (depth model and inference):
+```20:31:app/src/main/java/com/surendramaran/yolov8tflite/DepthEstimator.kt
+class DepthEstimator(context: Context, modelPath: String) {
+    private var interpreter: Interpreter
+    private var inputWidth: Int = 0
+    private var inputHeight: Int = 0
+}
+```
+```105:224:app/src/main/java/com/surendramaran/yolov8tflite/DepthEstimator.kt
+fun estimateDepth(inputBitmap: Bitmap): DepthResult {
+    // resize → build typed input → interpreter.run → rawDepthArray
+    return DepthResult(rawDepthArray = rawDepth)
+}
+```
+
+9) Approximate Scale: Raw Depth → Meters
+- We convert raw depth to rough meters with a simple formula. We multiply by a scale and invert to get an approximate distance in meters. This is good enough for guidance.
+
+Code references (scale factor and conversion):
+```51:51:app/src/main/java/com/surendramaran/yolov8tflite/MainActivity.kt
+private const val DEPTH_SCALE_FACTOR = 0.0025f
+```
+```831:834:app/src/main/java/com/surendramaran/yolov8tflite/MainActivity.kt
+@JvmInline private value class RawDepth(val value: Float)
+private inline fun RawDepth.toMeters(): Float = 1.0f / (value * DEPTH_SCALE_FACTOR)
+```
+```125:139:app/src/main/java/com/surendramaran/yolov8tflite/OverlayView.kt
+// label preview: convert raw to ~meters for display
+val meters = 1.0f / (rawDepthValue * scaleFactor)
+```
+
+10) Frame Pipeline for Performance
+- We split work across frames to stay smooth:
+  1) Detection (YOLO)
+  2) Depth
+  3) Speech
+
+Code reference (3‑step pipeline):
+```316:363:app/src/main/java/com/surendramaran/yolov8tflite/MainActivity.kt
+when (frameStep % totalPipelineSteps) {
+    0 -> detector?.detect(...)
+    1 -> depthEstimator?.estimateDepth(...)
+    2 -> speakGuidance(lastSpokenGuidance)
+}
+```
+
+11) Depth Model Upgrade
+- We started with MiDaS small, then switched to a quantized MiDaS V2 model for faster depth.
+
+Code reference (model path):
+```62:62:app/src/main/java/com/surendramaran/yolov8tflite/MainActivity.kt
+private val DEPTH_MODEL_PATH = "Midas-V2_w8a8.tflite"
+```
+
+12) Wall Detection (very specific)
+Goal: find flat, wall‑like regions ahead; warn when close.
+
+Steps we do for each fresh depth map:
+- Normalize depth per frame: find min/max and scale to 0..1 for stable variance.
+```1055:1065:app/src/main/java/com/surendramaran/yolov8tflite/MainActivity.kt
+// Normalize depth 0..1
+var minV = Float.MAX_VALUE
+var maxV = -Float.MAX_VALUE
+val range = max(1e-6f, maxV - minV)
+```
+- Prepare YOLO boxes to suppress overlaps (avoid counting large detected objects as “wall”).
+```1066:1070:app/src/main/java/com/surendramaran/yolov8tflite/MainActivity.kt
+val yoloBoxes = (currentDetections ?: listOf()).map { RectF(it.x1, it.y1, it.x2, it.y2) }
+```
+- Scan a 3×3 grid; subdivide each cell into several vertical bands. Skip bottom (floor) area with `WALL_FLOOR_EXCLUDE_HEIGHT`.
+```1076:1095:app/src/main/java/com/surendramaran/yolov8tflite/MainActivity.kt
+for (r in 0 until GRID_ROWS) for (c in 0 until GRID_COLS) {
+    if (yStartN > WALL_FLOOR_EXCLUDE_HEIGHT) continue
+    for (b in 0 until WALL_SUB_BANDS) { /* vertical bands */ }
+}
+```
+- Compute stats per candidate: mean/variance (normalized), and min/max raw depth to estimate distance.
+```1096:1119:app/src/main/java/com/surendramaran/yolov8tflite/MainActivity.kt
+// sum, sumSq → mean, varVal; track minDepthRaw, maxDepthRaw
+```
+- Filter by distance and shape: drop too‑close/too‑far; require tall aspect; require low variance (flat).
+```1120:1134:app/src/main/java/com/surendramaran/yolov8tflite/MainActivity.kt
+val minDepthMeters = if (minDepthRaw < Float.MAX_VALUE) RawDepth(minDepthRaw).toMeters() else null
+val maxDepthMeters = if (maxDepthRaw > -Float.MAX_VALUE) RawDepth(maxDepthRaw).toMeters() else null
+if (minDepthMeters != null && minDepthMeters < WALL_MIN_DISTANCE_METERS) continue
+if (maxDepthMeters != null && maxDepthMeters > WALL_MAX_DISTANCE_METERS) continue
+if (varVal > WALL_DEPTH_VAR_THRESHOLD) continue
+if (aspect < WALL_ASPECT_RATIO_MIN) continue
+```
+- Suppress if overlapping YOLO detections (IoU check).
+```1135:1139:app/src/main/java/com/surendramaran/yolov8tflite/MainActivity.kt
+val overlapsDetection = yoloBoxes.any { intersectionOverUnion(candidateRect, it) > WALL_IOU_SUPPRESS_THRESHOLD }
+if (overlapsDetection) continue
+```
+- Score candidates: combine flatness, preferred distance range, and low depth gradient.
+```1141:1169:app/src/main/java/com/surendramaran/yolov8tflite/MainActivity.kt
+val flatnessScore = (1.0f - varVal * 10f).coerceAtLeast(0f)
+val score = flatnessScore + distanceScore + depthGradientScore
+```
+- Merge adjacent candidates to form a single wall region when appropriate.
+```1368:1408:app/src/main/java/com/surendramaran/yolov8tflite/MainActivity.kt
+private fun mergeAdjacentWallRegions(...): RectF { /* union of adjacent regions */ }
+```
+- Smooth over time: keep short history to stabilize wall detection and wall distance.
+```1341:1366:app/src/main/java/com/surendramaran/yolov8tflite/MainActivity.kt
+private fun smoothWallDetection(...): Pair<Boolean, Float?> { /* majority + avg distance */ }
+```
+- Far vs Warn (close): if smoothed distance < `WALL_WARNING_DISTANCE_THRESHOLD`, speak a warning (“Wall ahead … stop”). If ≥ threshold, treat as far.
+```1207:1222:app/src/main/java/com/surendramaran/yolov8tflite/MainActivity.kt
+val shouldSpeak = wallDetected && lastWallMeters != null && lastWallMeters!! < WALL_WARNING_DISTANCE_THRESHOLD
+if (shouldSpeak) speakGuidance(...)
+```
+
+13) Path‑Clear Logic (with depth and safety)
+- We only say “Path clear, proceed forward” when safe:
+  - If it’s dark (brightness below threshold) → never say path clear.
+  - If a wall is close → never say path clear.
+  - Otherwise, sample the lower‑middle corridor in the depth map; if the nearest point is about ≥ 1.2 m, it is clear.
+
+Code references (path‑clear decision and corridor sampling):
+```839:876:app/src/main/java/com/surendramaran/yolov8tflite/MainActivity.kt
+private fun generatePathClearGuidance(): String? {
+    // block in darkness and with close wall; else corridor check
+}
+```
+```951:999:app/src/main/java/com/surendramaran/yolov8tflite/MainActivity.kt
+private fun isForwardCorridorClear(depth: Array<FloatArray>): Boolean {
+    // if wall close → not clear; else sample bottom‑center rectangle; min ≥ ~1.2 m → clear
+}
+```
+
+14) Darkness and System‑Health Safety
+- Darkness: compute average brightness; if too dark for several frames, speak a high‑priority warning to stop.
+```903:922:app/src/main/java/com/surendramaran/yolov8tflite/MainActivity.kt
+private fun checkDarkness(bitmap: Bitmap) { /* compute brightness; priority TTS */ }
+```
+- System health: if depth/detections go stale, warn the user to be careful.
+```878:901:app/src/main/java/com/surendramaran/yolov8tflite/MainActivity.kt
+private fun checkSystemFailure() { /* detects staleness; priority TTS */ }
+```
+
+15) Quick Start
+- Put models in `app/src/main/assets/`.
+- Edit `MODEL_PATH` (and labels if needed) in `Constants.kt`.
+- Build and run on a device with Camera permission. Verify detections, TTS, depth HUD, wall warnings, and path‑clear behavior.
+
+References (files and key parts)
+- `app/src/main/java/com/surendramaran/yolov8tflite/Constants.kt`: model and labels path.
+- `app/src/main/java/com/surendramaran/yolov8tflite/Detector.kt`: region tagging, NMS, post‑processing.
+- `app/src/main/java/com/surendramaran/yolov8tflite/DepthEstimator.kt`: load and run MiDaS; produce `rawDepthArray`.
+- `app/src/main/java/com/surendramaran/yolov8tflite/OverlayView.kt`: draw detections; show approximate meters.
+- `app/src/main/java/com/surendramaran/yolov8tflite/MainActivity.kt`:
+  - TTS: `speakGuidance(...)`
+  - Pipeline: frame step switch
+  - Object guidance: `generateNavigationGuidance(...)`
+  - Path‑clear: `generatePathClearGuidance()`, `isForwardCorridorClear(...)`
+  - Wall detection: `updateWallDetection(...)` (+ helpers and thresholds at top)
+  - Darkness/System failure: `checkDarkness(...)`, `checkSystemFailure(...)`
+- Upstream module by Surendra Maran (attribution required, CC BY 4.0):
+  - Repo: `https://github.com/surendramaran/YOLO`
+  - Android module used: `https://github.com/surendramaran/YOLO/tree/main/YOLOv8-Object-Detector-Android-Tflite`
+  - License text: `https://creativecommons.org/licenses/by/4.0/`
+
+1) Objective
+- Build a real‑time Android application that performs on‑device object detection using YOLOv8 and augments it with depth‑aware guidance and speech prompts for safe navigation.
+
+2) Baseline Model and Dataset
+- Initial experiment: Train/evaluate YOLOv8 on the public COCO8 sample dataset to validate the end‑to‑end flow (training → export → on‑device inference).
+- Purpose: Establish a quick feedback loop for correctness (label mapping, pre/post‑processing shapes, performance envelope) before moving to custom data or additional on‑device logic.
+
+3) Export to TensorFlow Lite
+- Convert the trained YOLOv8 model to TFLite, selecting appropriate quantization options to balance accuracy/latency/size for mobile devices (tested variants: float32, float16, int8).
+- Verify exported tensor shapes and I/O types to ensure compatibility with Android pre/post‑processing.
+
+4) Android Detector Integration (Attribution)
+- Instead of writing the detector client from scratch, integrate the existing Android Kotlin implementation from:
+  Repository: https://github.com/surendramaran/YOLO
+  Module used: https://github.com/surendramaran/YOLO/tree/main/YOLOv8-Object-Detector-Android-Tflite
+- Rationale: The module provides robust, field‑tested pre/post‑processing, CameraX plumbing, and TFLite Interpreter setup (including GPU/NNAPI delegate selection), accelerating development.
+- How integrated:
+  a. Place exported `.tflite` model into `app/src/main/assets/`.
+  b. Update `Constants.kt` to point `MODEL_PATH` to the chosen model and provide a label file if needed.
+  c. Keep the repository’s recommended preprocessing (normalization/casting) and NMS logic, while adapting UI binding and overlay drawing to the app’s layout.
+- Licensing and attribution (from LICDENSE.md in the source repository):
+  License: Creative Commons Attribution 4.0 International (CC BY 4.0)
+  You are free to share and adapt, including commercial use, with attribution.
+  Attribution required to: Surendra Maran (https://github.com/surendramaran)
+  Full license: https://creativecommons.org/licenses/by/4.0/
+  Note: The YOLOv8/9/10/11 model families are licensed under AGPL by their respective authors; comply with those terms when distributing model weights/derivatives.
+
+5) Our Original Additions Beyond the Detector
+- Depth Estimation: Integrate a separate TFLite depth model (`Midas-V2_w8a8.tflite`) and implement a Kotlin `DepthEstimator` that:
+  - Dynamically reads input/output tensor metadata.
+  - Selects NNAPI or GPU where available, falls back to CPU otherwise.
+  - Produces a raw depth map for each frame.
+- Wall/Obstacle Reasoning: Implement depth‑map analysis that scans normalized grid regions, filters by distance, flatness (variance), and consistency to detect near‑planar “wall” regions. Apply smoothing over recent frames and suppress regions overlapping YOLO detections.
+- Navigation Guidance: Fuse YOLO regions (left/center/right/above/below) with depth proximity to generate concise voice guidance (e.g., move left/right, stop for close hazards, “path clear” only when safe). Prioritize safety warnings (darkness/system failure/walls) over general guidance.
+- Speech/TTS: Queue‑aware Text‑to‑Speech with priority handling for critical alerts; per‑object cooldown and global debounce to reduce chatter.
+- Darkness and System‑Health Checks: Compute frame brightness to warn when conditions are unsafe; monitor detection/depth freshness to announce potential system failures.
+- HUD/Overlay: Visualize detections, wall regions, and performance metrics (detection/depth latency, data age, estimated wall distance) to aid debugging and tuning.
+
+6) Runtime Pipeline (Camera Frame Loop)
+- CameraX provides RGBA frames → lightweight rotation/mirroring → three‑step pipelined loop:
+  1. Detection step (YOLOv8 via TFLite) on resized input; update overlay and guidance candidates.
+  2. Depth step (MiDaS TFLite); update shared depth map, run wall detection, update HUD.
+  3. Speech step; emit debounced/priority‑aware voice guidance.
+- Throttling: Use single‑thread executors per stage and coarse skipping for depth if needed to meet device performance targets.
+
+7) Reproducibility and Configuration
+- Place models in `app/src/main/assets/`.
+- Set `MODEL_PATH` and optional `LABELS_PATH` in `app/src/main/java/.../Constants.kt`.
+- Tune thresholds in `MainActivity.kt` for:
+  - Confidence/NMS (detector).
+  - Wall detection: variance, aspect ratio, distance bounds, overlap suppression with YOLO.
+  - Safety rules: minimum distances for “stop” warnings; darkness threshold; system failure windows; speech cooldowns.
+
+8) Evaluation
+- Functional: Verify correct class labels/regions, bounding box alignment after rotation, and stable depth visualization.
+- Safety: Confirm that “path clear” is never spoken during darkness or close‑wall conditions; ensure high‑priority alerts interrupt lower‑priority speech.
+- Performance: Track latency (ms) for detection, depth, and end‑to‑end lag; validate acceptable FPS and TTS responsiveness on target devices.
+
+9) Compliance and Distribution Notes
+- Attribute Surendra Maran and link the CC BY 4.0 license when distributing binaries, source, or derivatives that include his detector integration code.
+- Respect AGPL obligations for the YOLO family weights/code when applicable.
+- Document any modifications made to the integrated detector module (README or app About screen) to satisfy the “indicate changes” requirement of CC BY 4.0.
+
+10) Minimal Quick‑Start (Android)
+- Clone app sources.
+- Add `.tflite` models to `assets/`.
+- Edit `Constants.kt` to reference model and labels.
+- Build and run on a device with Camera permission; verify overlay, depth HUD, and TTS.
+
+References
+- Surendra Maran YOLO Android modules: https://github.com/surendramaran/YOLO
+- YOLOv8 Android TFLite module used: https://github.com/surendramaran/YOLO/tree/main/YOLOv8-Object-Detector-Android-Tflite
+- CC BY 4.0: https://creativecommons.org/licenses/by/4.0/
+
+Wall detection — current algorithm (accurate to the shipped code)
+
+Purpose
+- Detect near‑planar "wall" surfaces straight ahead from the monocular depth map and provide a stable distance estimate for voice guidance. This replaces the older, more complex grid/band scanning description. Brightness/darkness detection has been removed from this document for now.
+
+Inputs
+- depthArray: Array<FloatArray> produced by DepthEstimator. Each value is the model's raw output; conversion to meters uses RawDepth(raw).toMeters() which applies meters = 1.0f / (raw * DEPTH_SCALE_FACTOR) where DEPTH_SCALE_FACTOR = 0.0025f.
+
+Key constants (defined in MainActivity)
+- WALL_PERSISTENCE_FRAMES (int): number of consecutive frames required to consider a wall present (avoids flicker).
+- WALL_STD_THRESHOLD_M (float): maximum allowed standard deviation of sampled depths (meters) for a candidate to be considered planar/flat.
+- WALL_MIN_VALID_RATIO (float): minimum fraction of valid depth pixels in the sampled strip required to consider detection valid.
+- WALL_MIN_DISTANCE_M (float): minimum distance (meters) considered valid (ignore extremely close noise).
+- WALL_MAX_DISTANCE_M (float): maximum distance (meters) to consider (ignore very far surfaces).
+
+Algorithm (step‑by‑step, as implemented)
+1. Early checks
+   - If depthArray is null or has zero width/height, abort (no wall).
+
+2. Define the region of interest (ROI)
+   - Use the central vertical strip of the image: columns from 30% to 70% of width (coarse corridor straight ahead).
+   - This focuses detection on the user's forward path and reduces influence from side clutter.
+
+3. Downsample rows for CPU efficiency
+   - Choose a target number of rows (e.g., targetDownsampleH = 64) and compute a rowStep = max(1, h / targetDownsampleH).
+   - For each sampled row (0..h step rowStep) and each column in the strip, collect the raw depth value if it is finite and > 0.
+
+4. Convert to meters and filter
+   - Convert each valid raw depth value to meters using RawDepth(raw).toMeters().
+   - Collect only finite, positive meter values.
+
+5. Validity check (sufficient data)
+   - If the number of valid depth samples < (totalSampledPixels * WALL_MIN_VALID_RATIO), abort (not enough valid data).
+
+6. Statistical checks for planarity and distance
+   - Sort the collected meter depths, compute median and mean, then compute standard deviation.
+   - Conditions to accept as a wall:
+     - std <= WALL_STD_THRESHOLD_M (low variance → planar)
+     - median is within [WALL_MIN_DISTANCE_M, WALL_MAX_DISTANCE_M] (reasonable distance)
+
+7. Result
+   - If accepted, return the median distance (meters) as the estimated wall distance.
+   - Otherwise, return null (no wall detected).
+
+Temporal smoothing & announcement logic
+- The raw detect function is stateless and returns a median (or null) per frame.
+- MainActivity manages persistence: it maintains wallDetectionCounter which increments when detectWallFromDepth returns a distance and decrements otherwise. Only when wallDetectionCounter >= WALL_PERSISTENCE_FRAMES is the wall considered present and a voice guidance ("Wall ahead X meters") is queued / spoken. This suppresses single-frame noise and gives a stable user experience.
+
+Where this runs in the pipeline
+- detectWallFromDepth(depthMap) is invoked from the detector callback path (onEmptyDetect) when no YOLO detections are present; the returned distance participates in the per-frame persistence counter and triggers spoken guidance when stable.
+
+Practical notes and tuning guidance
+- DEPTH → METERS calibration: the code uses the heuristic meters = 1/(raw * DEPTH_SCALE_FACTOR). This is model‑ and deployment‑dependent; verify with a ruler or known targets and adjust DEPTH_SCALE_FACTOR if absolute accuracy is important.
+- WALL_STD_THRESHOLD_M controls how strictly the algorithm requires flatness. Lower values favor flat walls but may miss textured or slightly tilted surfaces; raise slightly for real scenes.
+- WALL_MIN_VALID_RATIO controls robustness to sparse/occluded depth maps; decrease if your depth model produces many invalid pixels.
+- Strip width (currently 30%–70%) focuses on the forward corridor; widen/narrow to change sensitivity to side surfaces.
+- targetDownsampleH trades CPU vs precision; increase for better statistics, decrease for speed.
+- Persisting detections for N frames (WALL_PERSISTENCE_FRAMES) is recommended to avoid chattering when the user or camera is moving.
+
+Limitations
+- This algorithm is intentionally simple and conservative: it is tuned to detect reasonably flat vertical surfaces ahead, not arbitrary obstacles or complex geometry.
+- Monocular depth is relative and may have scale ambiguity; absolute distances depend on model calibration.
+- The central strip approach ignores side walls; if you need lateral wall detection, extend the ROI logic.
+
+References / basis
+- MiDaS / monocular depth models: relative depth outputs require calibration; see MiDaS repository/papers for background on scale ambiguity.
+- Robust planar detection basics: median and low standard deviation in a localized region is a lightweight heuristic for near‑planar surfaces.
+- Practical mobile considerations: downsampling and ROI selection are standard to reduce CPU and false positives in mobile perception pipelines.
+
+Removed content
+- All references to brightness/darkness checks (frame brightness) and their influence on "path clear" guidance have been removed from this wall‑detection focused document as requested.

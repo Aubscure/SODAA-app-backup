@@ -1,0 +1,61 @@
+SODAA - Figure A: Detection, Depth, and Guidance Pipeline (The 3-Stage Cycle)
+
+Purpose
+- Explain how the app spreads heavy work across frames to keep things smooth.
+- Show how each frame is assigned a role: Detection → Depth → Guidance, then repeat.
+
+Overview
+- The camera sends a stream of frames. To avoid overloading the phone, the app uses a 3-step rolling cycle:
+  - Frame N: Detection (YOLOv8 TFLite) on the rotated/prepared bitmap
+  - Frame N+1: Depth (MiDaS TFLite) on the next frame
+  - Frame N+2: Guidance Decision (speech is triggered from detection results or critical checks)
+- Then it loops back and continues in this pattern.
+- Models and labels are stored in the assets folder: object model (e.g., new_best_float32.tflite), depth model (e.g., Midas-V2_w8a8.tflite), labels (example_label_file.txt when needed).
+
+Detailed Flow (Simple Words)
+1) Receive Frame
+   - The app gets an image from the camera.
+   - It rotates and resizes it so models can use it correctly.
+
+2) Stage Selection (per frame)
+   - The app keeps a counter (frameStep % 3) to decide which stage runs on this frame.
+   - Stage 0 → Detection
+   - Stage 1 → Depth
+   - Stage 2 → Reserved (guidance handled when detection results arrive and during checks)
+
+3) Stage 0: Detection (YOLOv8)
+   - Input: the prepared frame.
+   - Output: a list of objects with their positions and confidence.
+   - The app also performs a quick darkness check here (uses brightness) to warn the user if lighting is too low.
+   - The results are sent to the overlay for visualization (for testing) and to the guidance logic.
+
+4) Stage 1: Depth (MiDaS)
+   - Input: the next prepared frame.
+   - Output: a depth map that tells how far things are (inferred, then converted to meters for use).
+   - The app stores the depth results so guidance can know how close objects are.
+
+5) Stage 2: Guidance and Timer Management
+   - This stage is kept light so the phone does not get stuck.
+   - Guidance is actually spoken right after detection finishes (using the latest depth info if available).
+   - If detection finds nothing, the app still checks global proximity and may say "Path clear" or warn if a close obstacle is detected by depth.
+
+6) Safety and Efficiency Features
+   - Delegate selection (GPU if possible, else CPU) to run models fast.
+   - Cooldowns so speech does not repeat too often.
+   - A queue so messages are spoken one at a time.
+   - Darkness alert with vibration for urgent cases.
+
+7) Outputs
+   - Short audio guidance via Google Text-to-Speech.
+   - Optional vibration on critical alerts.
+   - Continuous overlay update (for testing) with boxes and depth indicators.
+
+Why This Works Well
+- Splitting work across frames keeps the experience smooth.
+- Detection and depth both run frequently, just not at the exact same time.
+- Guidance uses the latest information from both models to be safe and helpful.
+
+What Files Make This Possible (in assets)
+- YOLOv8 object model (e.g., new_best_float32.tflite)
+- MiDaS depth model (e.g., Midas-V2_w8a8.tflite)
+- Labels file (example_label_file.txt) when the model needs external labels

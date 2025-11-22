@@ -1,0 +1,696 @@
+================================================================================
+Depth Accuracy Metrics - Simple Explanation
+================================================================================
+
+This document explains the depth accuracy metrics (AbsRel, RMSE, and Deltas)
+in plain language that anyone can understand, even without technical knowledge.
+Think of it like explaining how to grade a test to someone who's never taught
+before.
+
+
+================================================================================
+WHY: Why Do We Measure Depth Accuracy?
+================================================================================
+
+Imagine you're using a navigation app that helps you avoid obstacles. The app
+uses a camera to estimate how far away objects are - this is called "depth
+estimation." But how do we know if the app is estimating distances correctly?
+
+Let's use a simple analogy:
+
+SCENARIO: You're teaching someone to estimate distances
+-------------------------------------------------------
+You ask a student to guess how far away various objects are:
+- A coffee cup on the table (actual: 0.5 meters)
+- A door across the room (actual: 3 meters)
+- A tree outside (actual: 10 meters)
+
+The student makes guesses, and you compare them to the real distances. But how
+do you grade their performance? Do you just say "good" or "bad"? No - you need
+specific measurements that tell you exactly how accurate they are.
+
+That's what depth accuracy metrics do for the app. They measure how well the
+depth estimation model (the AI that guesses distances) performs by comparing
+its predictions to known correct answers (called "ground truth").
+
+WHY IT MATTERS:
+---------------
+1. SAFETY: If the app thinks an obstacle is 2 meters away when it's actually
+   0.5 meters away, you might walk into it! Accurate depth estimation is
+   critical for safety.
+
+2. TRUST: You need to know if you can rely on the app's distance measurements.
+   If the metrics show poor accuracy, you know to be extra cautious.
+
+3. IMPROVEMENT: Developers use these metrics to improve the depth estimation
+   model. By measuring accuracy, they can make the app better over time.
+
+4. COMPARISON: These metrics allow comparing different depth estimation models
+   to choose the best one. It's like comparing test scores to see which student
+   performed best.
+
+Think of it like a speedometer in your car. You trust it because it's been
+tested and measured for accuracy. Depth accuracy metrics do the same testing
+for distance estimation - they verify the "speedometer" (depth model) is
+working correctly.
+
+
+================================================================================
+WHEN: When Are These Metrics Calculated?
+================================================================================
+
+TIMING: During Depth Processing
+--------------------------------
+The metrics are calculated every time the depth estimation model processes a
+frame (picture) from the camera. Think of it like checking your work after
+solving a math problem - you verify your answer immediately after calculating it.
+
+SPECIFIC TIMING:
+----------------
+1. Camera captures a frame
+2. Depth model estimates distances for every pixel in the image
+3. Metrics are calculated by comparing predictions to ground truth
+4. Results are displayed in the HUD (Heads-Up Display) on screen
+5. Process repeats for the next frame
+
+CONTINUOUS MONITORING:
+----------------------
+Unlike a one-time test, these metrics are calculated continuously. This means:
+- You can see if accuracy changes over time
+- You can detect when the model is struggling (e.g., in low light)
+- You get real-time feedback on system performance
+
+Think of it like a fuel gauge that updates continuously, not just when you
+first start the car. The metrics are always being calculated and updated as
+the app runs.
+
+WHY CONTINUOUS:
+---------------
+Depth accuracy can vary based on:
+- Lighting conditions (bright vs. dark)
+- Scene complexity (simple vs. cluttered)
+- Distance to objects (close vs. far)
+- Camera movement (still vs. moving)
+
+By calculating metrics continuously, we can see how these factors affect
+accuracy and adjust accordingly.
+
+
+================================================================================
+WHERE: Where Are These Metrics Calculated and Displayed?
+================================================================================
+
+PHYSICAL LOCATION: On Your Phone
+---------------------------------
+All metric calculations happen entirely on your phone, in real-time. The app
+doesn't send data to the internet - everything is processed locally for:
+- Speed (no waiting for network)
+- Privacy (your images stay on your device)
+- Reliability (works offline)
+
+IN THE CODE: BenchmarkMetrics.kt
+----------------------------------
+The calculations are performed in a file called "BenchmarkMetrics.kt". This
+file contains a function called `computeDepthAccuracy()` that does all the
+math to calculate the metrics.
+
+The function works like this:
+1. Takes two inputs:
+   - Predicted depths (what the model guessed)
+   - Ground truth depths (the correct answers)
+2. Compares them pixel by pixel
+3. Calculates all five metrics
+4. Returns the results
+
+IN THE UI: HUD Display
+-----------------------
+The metrics are displayed on your phone's screen in what's called a "HUD"
+(Heads-Up Display). You'll see them as part of the inference time display,
+showing information like:
+
+"Depth acc: AbsRel=0.123 RMSE=0.456 δ<1.25=0.789 δ<1.25²=0.890 δ<1.25³=0.950"
+
+This appears in real-time, updating as new frames are processed.
+
+WHERE IN THE PROCESSING PIPELINE:
+----------------------------------
+The metrics are calculated during the depth estimation step:
+
+1. Detection step: Object detection runs
+2. Depth step: 
+   a) Depth model estimates distances
+   b) Metrics are calculated (comparing to ground truth)
+   c) Results are displayed
+3. Integration step: Depth data is combined with detections
+
+Think of it like a quality control checkpoint in a factory - after the product
+(depth estimate) is made, it's immediately tested for quality (metrics) before
+being used.
+
+
+================================================================================
+WHO: Who (or What) is Involved?
+================================================================================
+
+THE MAIN CHARACTERS:
+--------------------
+
+1. THE DEPTH ESTIMATION MODEL
+   Role: The "student" who makes predictions
+   What it does: Looks at camera images and guesses distances for every pixel
+   Think of it as: A student taking a test, writing down answers
+
+2. GROUND TRUTH DATA
+   Role: The "answer key" with correct answers
+   What it does: Provides known correct distances for comparison
+   Think of it as: The answer key the teacher uses to grade the test
+
+3. THE METRIC CALCULATOR
+   Role: The "grader" who evaluates performance
+   What it does: Compares predictions to ground truth and calculates scores
+   Think of it as: The teacher who grades the test and calculates the score
+
+4. THE HUD DISPLAY
+   Role: The "report card" that shows results
+   What it does: Displays the metrics on screen for you to see
+   Think of it as: A report card showing your test scores
+
+HOW THEY WORK TOGETHER:
+-----------------------
+Imagine a classroom scenario:
+
+1. The Student (depth model) takes a test (processes an image) and writes
+   answers (predicts depths)
+2. The Teacher (metric calculator) compares the answers to the answer key
+   (ground truth) and calculates scores (metrics)
+3. The Report Card (HUD) displays the scores so everyone can see how well
+   the student performed
+
+In the app:
+1. Depth model processes a camera frame and predicts distances
+2. Metric calculator compares predictions to ground truth
+3. HUD displays the metrics on screen
+4. You can see how accurate the depth estimation is
+
+All of this happens automatically, many times per second, without you needing
+to do anything.
+
+
+================================================================================
+HOW: How Do These Metrics Work?
+================================================================================
+
+This section explains each metric in detail, using simple analogies and
+examples.
+
+-------------------------------------------------------------------------------
+METRIC 1: AbsRel (Absolute Relative Error)
+-------------------------------------------------------------------------------
+
+WHAT IT MEASURES:
+-----------------
+AbsRel measures the average percentage error. It tells you: "On average, how
+far off are the predictions as a percentage of the true distance?"
+
+HOW IT'S CALCULATED:
+--------------------
+For each pixel, the app calculates:
+  Error = |True Distance - Predicted Distance| / True Distance
+
+Then it averages all these errors.
+
+ANALOGY: Guessing Prices
+------------------------
+Imagine you're guessing the price of items in a store:
+
+- Coffee: Actual price = $5, You guess = $6
+  Error = |$5 - $6| / $5 = $1 / $5 = 0.20 = 20%
+
+- Laptop: Actual price = $1000, You guess = $1100
+  Error = |$1000 - $1100| / $1000 = $100 / $1000 = 0.10 = 10%
+
+- Car: Actual price = $20,000, You guess = $21,000
+  Error = |$20,000 - $21,000| / $20,000 = $1000 / $20,000 = 0.05 = 5%
+
+Average error = (20% + 10% + 5%) / 3 = 11.67%
+
+This is AbsRel - it tells you the average percentage you're off by.
+
+FOR DEPTH ESTIMATION:
+---------------------
+If AbsRel = 0.15 (15%):
+- This means predictions are off by 15% on average
+- If an object is actually 1 meter away, the prediction might be 0.85m or 1.15m
+- If an object is actually 2 meters away, the prediction might be 1.70m or 2.30m
+
+GOOD VS BAD:
+------------
+- Lower is better!
+- AbsRel < 0.10 (10%) = Excellent (very accurate)
+- AbsRel < 0.15 (15%) = Good (acceptable for navigation)
+- AbsRel < 0.25 (25%) = Fair (usable but not great)
+- AbsRel > 0.25 (25%) = Poor (may cause navigation errors)
+
+WHY IT'S USEFUL:
+----------------
+AbsRel is useful because it's a percentage - it works the same whether you're
+measuring something close (0.5m) or far away (10m). A 10% error on a close
+object and a 10% error on a far object are both 10% errors, making it easy to
+compare accuracy across different distances.
+
+-------------------------------------------------------------------------------
+METRIC 2: RMSE (Root Mean Square Error)
+-------------------------------------------------------------------------------
+
+WHAT IT MEASURES:
+-----------------
+RMSE measures the average distance error in meters. It tells you: "On average,
+how many meters off are the predictions?"
+
+HOW IT'S CALCULATED:
+--------------------
+For each pixel, the app calculates:
+  Error = (True Distance - Predicted Distance)²
+
+Then it:
+1. Averages all the squared errors
+2. Takes the square root
+
+ANALOGY: Throwing Darts
+-----------------------
+Imagine you're throwing darts at a target. The bullseye is at distance 0.
+
+- Dart 1: Lands 0.2 meters to the left
+- Dart 2: Lands 0.3 meters to the right
+- Dart 3: Lands 0.1 meters above
+
+RMSE calculates:
+1. Square each error: 0.2² = 0.04, 0.3² = 0.09, 0.1² = 0.01
+2. Average: (0.04 + 0.09 + 0.01) / 3 = 0.047
+3. Square root: √0.047 = 0.22 meters
+
+So RMSE = 0.22 meters means your darts are off by about 0.22 meters on average.
+
+FOR DEPTH ESTIMATION:
+---------------------
+If RMSE = 0.5 meters:
+- This means predictions are off by 0.5 meters on average
+- If an object is actually 1 meter away, predictions might range from
+  0.5m to 1.5m
+- If an object is actually 2 meters away, predictions might range from
+  1.5m to 2.5m
+
+GOOD VS BAD:
+------------
+- Lower is better!
+- RMSE < 0.3m = Excellent (very accurate)
+- RMSE < 0.5m = Good (acceptable for navigation)
+- RMSE < 1.0m = Fair (usable but may cause issues)
+- RMSE > 1.0m = Poor (navigation may be unreliable)
+
+WHY IT'S USEFUL:
+----------------
+RMSE is useful because it gives you an absolute distance error. If RMSE = 0.5m,
+you know predictions are off by about half a meter on average. This is helpful
+for understanding if the errors are small enough for safe navigation.
+
+WHY SQUARE ROOT?
+----------------
+The square root is taken to:
+1. Make large errors more noticeable (squaring amplifies big mistakes)
+2. Get back to the original units (meters, not meters²)
+3. Give more weight to big errors (a 2-meter error is worse than two 1-meter
+   errors)
+
+Think of it like this: If you miss by 1 meter twice, that's annoying. But if
+you miss by 2 meters once, that's much worse! RMSE emphasizes the big mistakes.
+
+-------------------------------------------------------------------------------
+METRIC 3: Delta1 (δ<1.25)
+-------------------------------------------------------------------------------
+
+WHAT IT MEASURES:
+-----------------
+Delta1 measures what percentage of pixels have predictions that are within 25%
+of the true distance. It tells you: "What percentage of predictions are
+'close enough' to be useful?"
+
+HOW IT'S CALCULATED:
+--------------------
+For each pixel, the app checks if:
+  max(Predicted/True, True/Predicted) < 1.25
+
+If yes, that pixel "passes" the delta1 test.
+
+Then it counts: (Pixels that passed) / (Total pixels) = Percentage
+
+ANALOGY: Pass/Fail Test
+-----------------------
+Imagine a teacher grading a test with a lenient grading scale: "If your answer
+is within 25% of the correct answer, you pass."
+
+- Question 1: Correct = 100, Student = 110
+  Ratio = 110/100 = 1.10 (less than 1.25) → PASS ✓
+
+- Question 2: Correct = 100, Student = 130
+  Ratio = 130/100 = 1.30 (greater than 1.25) → FAIL ✗
+
+- Question 3: Correct = 100, Student = 90
+  Ratio = 100/90 = 1.11 (less than 1.25) → PASS ✓
+
+If 80 out of 100 questions pass, Delta1 = 80% = 0.80
+
+FOR DEPTH ESTIMATION:
+---------------------
+If Delta1 = 0.85 (85%):
+- This means 85% of pixels have predictions within 25% of the true distance
+- If an object is 1 meter away, 85% of predictions will be between 0.8m and
+  1.25m
+- 15% of pixels have larger errors
+
+GOOD VS BAD:
+------------
+- Higher is better!
+- Delta1 > 0.90 (90%) = Excellent (almost all predictions are accurate)
+- Delta1 > 0.80 (80%) = Good (most predictions are accurate)
+- Delta1 > 0.70 (70%) = Fair (many predictions are accurate)
+- Delta1 < 0.70 (70%) = Poor (too many predictions are inaccurate)
+
+WHY 1.25?
+---------
+The number 1.25 (which is 25% error) was chosen because:
+- It's a reasonable tolerance for navigation assistance
+- Errors smaller than 25% usually don't cause safety issues
+- It's a standard benchmark used in research
+
+Think of it like a speed limit - 25% error is the "speed limit" for depth
+accuracy. As long as you're under it, you're okay.
+
+-------------------------------------------------------------------------------
+METRIC 4: Delta2 (δ<1.25²)
+-------------------------------------------------------------------------------
+
+WHAT IT MEASURES:
+-----------------
+Delta2 measures what percentage of pixels have predictions within 56.25% of
+the true distance. It's a more lenient version of Delta1.
+
+HOW IT'S CALCULATED:
+--------------------
+Same as Delta1, but with a threshold of 1.25² = 1.5625 instead of 1.25.
+
+For each pixel, the app checks if:
+  max(Predicted/True, True/Predicted) < 1.5625
+
+ANALOGY: Easier Pass/Fail Test
+-------------------------------
+Using the same teacher analogy, but with an even more lenient grading scale:
+"If your answer is within 56.25% of the correct answer, you pass."
+
+- Question 1: Correct = 100, Student = 110
+  Ratio = 1.10 (less than 1.5625) → PASS ✓
+
+- Question 2: Correct = 100, Student = 130
+  Ratio = 1.30 (less than 1.5625) → PASS ✓ (this failed Delta1!)
+
+- Question 3: Correct = 100, Student = 150
+  Ratio = 1.50 (less than 1.5625) → PASS ✓
+
+- Question 4: Correct = 100, Student = 160
+  Ratio = 1.60 (greater than 1.5625) → FAIL ✗
+
+More questions pass this easier test, so Delta2 is usually higher than Delta1.
+
+FOR DEPTH ESTIMATION:
+---------------------
+If Delta2 = 0.95 (95%):
+- This means 95% of pixels have predictions within 56.25% of the true distance
+- If an object is 1 meter away, 95% of predictions will be between 0.64m and
+  1.5625m
+- Only 5% of pixels have larger errors
+
+GOOD VS BAD:
+------------
+- Higher is better!
+- Delta2 > 0.95 (95%) = Excellent (almost all predictions are reasonably close)
+- Delta2 > 0.90 (90%) = Good (most predictions are reasonably close)
+- Delta2 > 0.85 (85%) = Fair (many predictions are reasonably close)
+- Delta2 < 0.85 (85%) = Poor (too many predictions are far off)
+
+WHY 1.25²?
+----------
+Delta2 uses 1.25² = 1.5625 as a more lenient threshold. This catches pixels
+that failed Delta1 but are still "close enough" for some purposes. It's like
+having a "C grade" in addition to an "A grade" - both are passing, but one is
+more lenient.
+
+-------------------------------------------------------------------------------
+METRIC 5: Delta3 (δ<1.25³)
+-------------------------------------------------------------------------------
+
+WHAT IT MEASURES:
+-----------------
+Delta3 measures what percentage of pixels have predictions within 95.3% of the
+true distance. It's the most lenient version, catching almost all predictions
+that are even remotely close.
+
+HOW IT'S CALCULATED:
+--------------------
+Same as Delta1 and Delta2, but with a threshold of 1.25³ = 1.953125.
+
+For each pixel, the app checks if:
+  max(Predicted/True, True/Predicted) < 1.953125
+
+ANALOGY: Very Easy Pass/Fail Test
+----------------------------------
+Using the same teacher analogy, but with an extremely lenient grading scale:
+"If your answer is within 95.3% of the correct answer, you pass."
+
+- Question 1: Correct = 100, Student = 110 → PASS ✓
+- Question 2: Correct = 100, Student = 130 → PASS ✓
+- Question 3: Correct = 100, Student = 150 → PASS ✓
+- Question 4: Correct = 100, Student = 180 → PASS ✓
+- Question 5: Correct = 100, Student = 200 → FAIL ✗ (ratio = 2.0)
+
+Almost all questions pass this very easy test, so Delta3 is usually the
+highest of all three deltas.
+
+FOR DEPTH ESTIMATION:
+---------------------
+If Delta3 = 0.98 (98%):
+- This means 98% of pixels have predictions within 95.3% of the true distance
+- If an object is 1 meter away, 98% of predictions will be between 0.51m and
+  1.953m
+- Only 2% of pixels have very large errors
+
+GOOD VS BAD:
+------------
+- Higher is better!
+- Delta3 > 0.98 (98%) = Excellent (almost everything is at least somewhat close)
+- Delta3 > 0.95 (95%) = Good (most things are at least somewhat close)
+- Delta3 > 0.90 (90%) = Fair (many things are at least somewhat close)
+- Delta3 < 0.90 (90%) = Poor (too many things are way off)
+
+WHY 1.25³?
+----------
+Delta3 uses 1.25³ = 1.953125 as the most lenient threshold. This catches
+almost all predictions, even those with large errors. It's useful for
+detecting if the model is completely broken - if Delta3 is low, something is
+seriously wrong.
+
+-------------------------------------------------------------------------------
+HOW THEY WORK TOGETHER
+-------------------------------------------------------------------------------
+
+Think of the three deltas as a grading system:
+
+- Delta1 (25% error) = "A grade" - Very accurate predictions
+- Delta2 (56% error) = "C grade" - Reasonably accurate predictions
+- Delta3 (95% error) = "D grade" - At least somewhat close predictions
+
+A good model should have:
+- High Delta1 (many "A grades")
+- Even higher Delta2 (many "C grades" too)
+- Very high Delta3 (almost all "D grades")
+
+Example of a good model:
+- Delta1 = 0.85 (85% get "A grade")
+- Delta2 = 0.92 (92% get at least "C grade")
+- Delta3 = 0.97 (97% get at least "D grade")
+
+This means:
+- 85% of predictions are very accurate
+- 7% more (92% - 85%) are reasonably accurate
+- 5% more (97% - 92%) are at least somewhat close
+- Only 3% are way off
+
+Example of a poor model:
+- Delta1 = 0.50 (50% get "A grade")
+- Delta2 = 0.65 (65% get at least "C grade")
+- Delta3 = 0.75 (75% get at least "D grade")
+
+This means:
+- Only 50% of predictions are very accurate
+- 15% more are reasonably accurate
+- 10% more are at least somewhat close
+- 25% are way off (concerning!)
+
+
+================================================================================
+REAL-WORLD EXAMPLE: Understanding the Numbers
+================================================================================
+
+Let's say you're looking at the HUD and see:
+
+"Depth acc: AbsRel=0.120 RMSE=0.450 δ<1.25=0.820 δ<1.25²=0.910 δ<1.25³=0.960"
+
+WHAT THIS MEANS:
+----------------
+
+AbsRel = 0.120 (12%):
+- Predictions are off by 12% on average
+- If something is 1 meter away, predictions average 0.88m to 1.12m
+- This is GOOD (under 15% threshold)
+
+RMSE = 0.450 meters:
+- Predictions are off by 0.45 meters on average
+- This is GOOD (under 0.5m threshold)
+
+Delta1 = 0.820 (82%):
+- 82% of pixels are within 25% of the true distance
+- This is GOOD (above 80% threshold)
+
+Delta2 = 0.910 (91%):
+- 91% of pixels are within 56% of the true distance
+- This is EXCELLENT (above 90% threshold)
+
+Delta3 = 0.960 (96%):
+- 96% of pixels are within 95% of the true distance
+- This is EXCELLENT (above 95% threshold)
+
+OVERALL ASSESSMENT:
+-------------------
+This is a GOOD depth estimation model. The metrics show:
+- Low average error (12%)
+- Most predictions are accurate (82% within 25%)
+- Almost all predictions are at least close (96% within 95%)
+- Safe for navigation use
+
+WHAT TO WATCH FOR:
+------------------
+If you see metrics like:
+- AbsRel > 0.25 (25% average error)
+- RMSE > 1.0m (1 meter average error)
+- Delta1 < 0.70 (less than 70% accurate)
+
+This indicates the model is struggling, possibly due to:
+- Poor lighting conditions
+- Complex or cluttered scenes
+- Camera movement or blur
+- Model limitations
+
+In such cases, be extra cautious and don't rely too heavily on distance
+measurements.
+
+
+================================================================================
+COMMON QUESTIONS
+================================================================================
+
+Q: Why do we need five different metrics? Isn't one enough?
+A: Each metric tells you something different:
+   - AbsRel: Average percentage error (relative accuracy)
+   - RMSE: Average distance error (absolute accuracy)
+   - Deltas: Percentage of "good enough" predictions (coverage)
+   Together, they give a complete picture of model performance.
+
+Q: Which metric is most important?
+A: For navigation safety, Delta1 is probably most important because it tells
+   you what percentage of predictions are accurate enough to trust. However,
+   all metrics are useful for understanding different aspects of accuracy.
+
+Q: Can I adjust these metrics?
+A: The thresholds (like 1.25 for Delta1) are fixed based on research and
+   safety requirements. However, the metrics themselves are calculated
+   automatically - you can't "adjust" them, only improve the model to get
+   better scores.
+
+Q: Why are the deltas always increasing (Delta1 < Delta2 < Delta3)?
+A: Because each delta uses a more lenient threshold. Delta1 is strictest
+   (25% error), Delta2 is medium (56% error), Delta3 is lenientest (95%
+   error). More predictions pass the easier tests, so the percentages increase.
+
+Q: What if all metrics are perfect (AbsRel=0, RMSE=0, Deltas=1.0)?
+A: This would mean perfect accuracy - every prediction is exactly correct.
+   This is impossible in practice due to sensor noise, model limitations, and
+   measurement uncertainty. Real models have some error, but good models keep
+   errors small.
+
+Q: Do these metrics work for all distances?
+A: AbsRel works well for all distances because it's a percentage. RMSE works
+   for all distances but might be more meaningful for close objects (where
+   0.5m error matters more). Deltas work for all distances because they're
+   also relative (percentages).
+
+Q: How do I know if the metrics are good enough for safe navigation?
+A: Generally:
+   - AbsRel < 0.15 (15%) = Safe
+   - RMSE < 0.5m = Safe
+   - Delta1 > 0.80 (80%) = Safe
+   If all three are met, the model is likely safe for navigation use.
+
+Q: Why do metrics change from frame to frame?
+A: Because lighting, scene complexity, and camera conditions change. A model
+   might be very accurate in bright, simple scenes but less accurate in dark,
+   cluttered scenes. The metrics reflect this variability.
+
+Q: Can I use these metrics to improve the app?
+A: Yes! If you notice metrics are consistently poor, you can:
+   - Report it to developers
+   - Be more cautious when metrics show poor performance
+   - Avoid using the app in conditions where metrics are consistently bad
+
+
+================================================================================
+SUMMARY
+================================================================================
+
+Depth accuracy metrics are like report cards for the depth estimation model.
+They tell you how well the model is performing by comparing its predictions
+to known correct answers.
+
+THE FIVE METRICS:
+-----------------
+1. AbsRel: Average percentage error (lower is better)
+   - Tells you: "How far off are predictions on average?"
+
+2. RMSE: Average distance error in meters (lower is better)
+   - Tells you: "How many meters off are predictions on average?"
+
+3. Delta1: Percentage within 25% error (higher is better)
+   - Tells you: "What percentage of predictions are very accurate?"
+
+4. Delta2: Percentage within 56% error (higher is better)
+   - Tells you: "What percentage of predictions are reasonably accurate?"
+
+5. Delta3: Percentage within 95% error (higher is better)
+   - Tells you: "What percentage of predictions are at least somewhat close?"
+
+HOW TO READ THEM:
+-----------------
+- Good model: Low AbsRel, Low RMSE, High Deltas
+- Poor model: High AbsRel, High RMSE, Low Deltas
+- Safe for navigation: AbsRel < 0.15, RMSE < 0.5m, Delta1 > 0.80
+
+Think of it like a car's dashboard:
+- AbsRel/RMSE = Speedometer (how fast/accurate you're going)
+- Deltas = Fuel gauge (how much "good" predictions you have left)
+
+Together, they give you a complete picture of how well the depth estimation
+is working, helping you understand when you can trust the app's distance
+measurements and when to be extra cautious.
+
+================================================================================
+End of Depth Accuracy Metrics Explanation
+================================================================================
+

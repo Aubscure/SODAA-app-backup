@@ -1,0 +1,18 @@
+ - Android OS minimum: https://developer.android.com/studio/publish/versioning.html
+ - Build target/APIs (compileSdk/targetSdk meaning): https://developer.android.com/ndk/guides/sdk-versions
+ - JDK requirement (AGP 8.x requires JDK 17+): https://developer.android.com/build/releases/past-releases/agp-8-0-0-release-notes
+ - Build system (AGP release notes/compatibility): https://developer.android.com/build/releases/gradle-plugin
+ - Device hardware requirement (Camera feature filtering): https://developer.android.com/guide/topics/manifest/uses-feature-element
+
+ - Device camera hardware required (required defaults to true): https://developer.android.com/guide/topics/manifest/uses-feature-element
+ - Camera behavior guidance: https://developer.android.com/media/camera/camera-deprecated/photobasics
+ - Vibration permission (capability used, not a hard feature requirement): https://developer.android.com/guide/topics/manifest/uses-permission-element
+ - Bluetooth not required (no Bluetooth permissions/features in manifest): https://developer.android.com/guide/topics/connectivity/bluetooth
+ - Optional native libraries (OpenCL marked not required): https://developer.android.com/guide/topics/manifest/uses-native-library-element
+
+ - CPU cores minimum (not specified; Play filters by declared features, not core count): https://developer.android.com/google/play/filters
+ - CPU clock speed minimum (not specified by Android compatibility): https://developer.android.com/guide/practices/compatibility
+ - RAM minimum (not specified; detect low-RAM at runtime): https://developer.android.com/reference/android/app/ActivityManager#isLowRamDevice()
+ - Storage minimum (not specified in manifest/filters): https://developer.android.com/google/play/filters
+ - Camera megapixels minimum (not specified; only camera presence can be required): https://developer.android.com/guide/topics/manifest/uses-feature-element
+ - Bluetooth version minimum (not required; no Bluetooth manifest entries): https://developer.android.com/guide/topics/connectivity/bluetooth

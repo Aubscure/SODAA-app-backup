@@ -1,0 +1,133 @@
+@startuml
+!theme plain
+skinparam backgroundColor #FFFFFF
+skinparam shadowing false
+skinparam defaultFontSize 12
+skinparam activityFontSize 10
+skinparam activityBackgroundColor #E8F4FD
+skinparam activityBorderColor #2E86AB
+skinparam activityFontColor #000000
+skinparam noteBackgroundColor #FFF2CC
+skinparam noteBorderColor #D6B656
+
+title SODAA - Architecture Coordination Flow (Simple Flowchart)
+
+start
+
+partition "MainActivity (Coordinator)" {
+  :Initialize UI, TTS, Detector, DepthEstimator;
+  :Are all components ready?;
+}
+if (yes) then (yes)
+  partition "MainActivity (Coordinator)" {
+    :Show "System Ready" and which delegate is in use;
+  }
+else (no)
+  partition "System" {
+    :Wait until everything is ready;
+  }
+endif
+
+partition "CameraX" {
+  :Provide camera frames (RGBA);
+}
+partition "MainActivity (Coordinator)" {
+  :Copy and rotate the frame as needed;
+  :Run a 3-step cycle (detection → depth → integrate);
+  :Which pipeline step is this? (detection / depth / integrate);
+}
+if (detection) then (yes)
+  partition "Detector" {
+    :Resize and normalize the frame for the model;
+  }
+  partition "TensorFlow Lite" {
+    :Run the YOLO model and get boxes;
+  }
+  partition "DelegateManager" {
+    :Pick GPU or CPU for the model runs;
+  }
+  partition "Detector" {
+    :Postprocess boxes, apply filters and regions;
+    :Send detections to MainActivity;
+  }
+  partition "MainActivity (Coordinator)" {
+    :Run SCRP (Safety Governor) with detections + depth;
+    note right
+    Coordinator rule: SCRP output (if present) overrides
+    normal navigation guidance for safety.
+    end note
+  }
+elseif (depth) then (yes)
+  partition "DepthEstimator" {
+    :Resize and prepare the frame for depth model;
+  }
+  partition "TensorFlow Lite" {
+    :Run the depth model and produce a depth map;
+  }
+  partition "DepthEstimator" {
+    :Send depth map to MainActivity;
+  }
+else (integrate)
+  partition "MainActivity (Coordinator)" {
+    :Choose final guidance: SCRP override or normal navigation;
+    :Process queued speech and cooldowns;
+    note right
+    Coordination:
+    - Merge detection + depth + SCRP policies.
+    - Darkness state suppresses non-darkness messages.
+    - Per-object and global cooldowns applied before TTS.
+    end note
+  }
+endif
+
+partition "MainActivity (Coordinator)" {
+  :Are there detections?;
+}
+if (yes) then (yes)
+  partition "MainActivity (Coordinator)" {
+    :Sample depth for distances and make guidance;
+    :Update HUD with timings and status;
+    :Apply SCRP decision if available;
+  }
+  partition "OverlayView" {
+    :Draw boxes and simple distance labels;
+  }
+  partition "TextToSpeech" {
+    :Speak short guidance messages;
+  }
+else (no)
+  partition "MainActivity (Coordinator)" {
+    :Run wall detection on depth map (center strip);
+    :Is there a wall ahead?;
+  }
+  if (yes) then (yes)
+    partition "TextToSpeech" {
+      :Speak: "Wall ahead X meters";
+    }
+  else (no)
+    partition "TextToSpeech" {
+      :Speak: "Path clear, move forward";
+    }
+  endif
+  partition "OverlayView" {
+    :Clear overlay visuals;
+  }
+endif
+
+partition "BenchmarkMetrics" {
+  :Record simple performance numbers;
+}
+
+partition "MainActivity (Coordinator)" {
+  :Is app running?;
+}
+if (yes) then (yes)
+  :Proceed to next frame and repeat;
+else (no)
+  partition "System" {
+    :Cleanup resources and stop;
+  }
+  end
+endif
+
+@enduml

@@ -1,0 +1,51 @@
+SODAA - Figure Z: Overall Application and 3-Stage Processing Cycle
+
+Purpose
+- Describe the continuous loop of the application from start to stop.
+- Show how initialization and permissions lead into the repeating 3-stage cycle.
+
+High-Level Flow
+1) Start App
+   - User opens SODAA.
+
+2) Initialize System
+   - Prepare user interface.
+   - Initialize Google Text-to-Speech (TTS).
+   - Load YOLOv8 detection model from assets (e.g., new_best_float32.tflite).
+   - Load MiDaS depth model from assets (e.g., Midas-V2_w8a8.tflite).
+   - Load labels file from assets (example_label_file.txt) if model metadata does not include labels.
+   - Select the best available hardware delegate (GPU if available, otherwise CPU) for TFLite to run fast.
+
+3) Check and Request Permissions
+   - Ask for camera permission if not granted.
+   - If granted, continue; if not, show a message.
+
+4) Start Camera Stream (CameraX)
+   - Open the back camera.
+   - Begin receiving frames for analysis.
+
+5) Enter Continuous 3-Stage Cycle (across frames)
+   - The app cycles stages to balance speed and accuracy:
+     - Stage 1: Detection (YOLOv8) on the current frame.
+     - Stage 2: Depth (MiDaS) on the next frame.
+     - Stage 3: Guidance decision on the following frame.
+   - This rolling sequence continues for the full session.
+
+6) Output Guidance
+   - Based on the guidance decision, speak a short instruction via Google TTS.
+   - Optionally vibrate if a critical condition is detected (e.g., low light or close obstacle).
+
+7) Loop
+   - Keep repeating steps in the 3-stage cycle while the app is running.
+
+8) Stop App
+   - When the user leaves the app or the session ends, release the camera, close models, and stop TTS.
+
+Why Use a 3-Stage Cycle?
+- Running detection and depth on every single frame can overwhelm the phone.
+- Splitting work across frames keeps the experience smooth and responsive in real time.
+
+What the App Needs to Work
+- Camera permission.
+- TFLite models and labels present in the assets folder.
+- Device audio output (earphones or speaker) for the guidance voice.

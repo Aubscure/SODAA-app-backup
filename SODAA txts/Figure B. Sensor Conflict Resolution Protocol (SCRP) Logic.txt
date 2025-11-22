@@ -1,0 +1,42 @@
+SODAA - Figure B: Sensor Conflict Resolution Protocol (SCRP) Logic
+
+Purpose
+- Provide a safety-first rule set when object detection and depth information disagree or are uncertain.
+- Reduce the chance of unsafe advice in tricky scenes (like flat barriers or low-confidence detections).
+
+Inputs (Simple)
+- Top detection: the most confident detected object and its confidence.
+- Depth for that object: estimated distance (meters) at the object location.
+- Depth stability: how smooth/flat the depth values are in that region (low variation suggests a flat barrier).
+- Hazard classes: stairs or vehicles (e.g., car, truck, bus, motorbike, bicycle, van).
+
+Core Rules (Safety-First)
+1) Identity Conflict Override (Flat Barrier / Hazard)
+   - IF the top detected class looks like a hazard (stairs or vehicle),
+   - AND the detection confidence is very high (≥ 0.90),
+   - AND the depth variation (standard deviation) in that box is very small (≤ 0.10 m),
+   - THEN override normal guidance and say:
+     "WARNING: Flat Barrier Ahead. Stop Immediately."
+
+2) False Negative Override (Close Obstacle, Weak Detection)
+   - IF the detection confidence is low (< 0.50),
+   - BUT the depth indicates something very close (≤ 1.2 m),
+   - THEN override normal guidance and say:
+     "CRITICAL DANGER: Close Obstacle Detected. Stop Now!"
+
+Outputs
+- A safety override message when the above conditions are met.
+- If no rule is triggered, normal guidance continues.
+
+Why This Matters
+- Sometimes visual detection can be fooled (e.g., grille gates or flat barriers).
+- Sometimes detection is unsure, but depth shows a nearby danger.
+- SCRP always chooses the safer action in these conflict cases.
+
+Where the Data Comes From
+- Detection: YOLOv8 TFLite model (assets, e.g., new_best_float32.tflite) with labels from model metadata or example_label_file.txt.
+- Depth: MiDaS TFLite model (assets, e.g., Midas-V2_w8a8.tflite), converted to meters for comparisons.
+
+Key Behavior
+- If an override triggers, it interrupts and speaks immediately.
+- This prevents risky movement when the scene is dangerous or uncertain.

@@ -1,0 +1,193 @@
+High-level summary
+
+Purpose: real‑time object detection + monocular depth estimation on Android, with spoken navigation guidance and an overlay showing bounding boxes + depth.
+Main pieces:
+UI/Camera: MainActivity (CameraX preview + ImageAnalysis) + ActivityMainBinding + OverlayView
+Detection: Detector (TensorFlow Lite YOLOv8-style decoder + NMS)
+Depth: DepthEstimator (MiDaS-style TFLite model handling quantized/float inputs/outputs)
+Visualization: OverlayView draws boxes + depth labels
+Data models: BoundingBox, Constants
+System glue: TTS queue/cooldowns, object persistence tracking, wall detection, HUD metrics
+Files <-> responsibilities (explicit)
+
+AndroidManifest.xml
+
+Declares camera feature & CAMERA permission, vibrate permission, application/activity metadata and two optional native libs.
+Constants.kt
+
+MODEL_PATH, LABELS_PATH constants used by Detector (MODEL_PATH points to YOLOv8 tflite).
+BoundingBox.kt
+
+Data class storing normalized bbox coords (x1,y1,x2,y2), center (cx,cy), size (w,h), confidence (cnf), class index & name.
+Detector.kt
+
+Loads TFLite model (Interpreter), tries delegates (NNAPI → GPU → CPU), reads input/output shapes, fills label list via MetaData utilities.
+Preprocess: TensorImage + ImageProcessor (NormalizeOp + CastOp).
+Inference: runs interpreter.run(imageBuffer, output.buffer).
+Postprocess (bestBox):
+Interprets raw output buffer as [1, numChannel, numElements] tensor.
+For each element (candidate box) finds max class confidence across channels, thresholds by CONFIDENCE_THRESHOLD.
+Reconstructs cx,cy,w,h → x1,y1,x2,y2; discards out-of-range boxes.
+Region tagging: compares y1/y2/x1/x2 vs normalized region borders and appends "-left/-center/-right/-above/-below" to clsName.
+Applies NMS: applyNMS sorts boxes by confidence and removes ones with IoU >= IOU_THRESHOLD.
+Interface: DetectorListener with onDetect(boundingBoxes,inferenceTime) & onEmptyDetect().
+Important constants: CONFIDENCE_THRESHOLD=0.3F, IOU_THRESHOLD=0.5F. Uses TensorFlow Lite support libs for image/tensor utilities.
+DepthEstimator.kt
+
+Loads a MiDaS-like tflite (Midas-V2_w8a8.tflite) from assets via FileChannel.map.
+Tries delegates in same order (NNAPI/GPU/CPU) and logs tensor shapes + quantization params.
+Detects model input spatial dims from interpreter.getInputTensor(0).shape() and falls back to 256x256 when absent.
+Building input:
+For FLOAT32: builds nested Array[1][H][W][3] and fills [0..1] normalized RGB floats.
+For quantized: builds a ByteBuffer with quantization (real/scale + zeroPoint) per channel; supports UINT8 & INT8.
+Output handling:
+FLOAT32 output read into Array[H][W] of floats.
+Quantized output: reads bytes, de-quantizes via scale & zeroPoint.
+Returns DepthResult(rawDepthArray = Array<FloatArray>).
+Note: this code treats the model output as a single-channel depth-like array. Conversion to meters occurs elsewhere via RawDepth wrapper and DEPTH_SCALE_FACTOR.
+OverlayView.kt
+
+Custom View drawing bounding boxes and labels.
+Maintains results: List<BoundingBox> and depthMap: Array<FloatArray>?
+For each bounding box:
+Converts normalized coords to pixels and draws rect with boxPaint.
+Looks up depthMap at bbox center; converts raw depth value to meters with scaleFactor 0.0025f (same number used in MainActivity via RawDepth.toMeters but placed locally here).
+Draws label "class (conf) - depth".
+Exposes setResults(), setDepthMap(), clear() which call invalidate() to force redraw.
+MainActivity.kt
+
+Coordinates everything:
+Initializes executors: cameraExecutor, detectionExecutor, depthExecutor (single-thread).
+Initializes TTS (TextToSpeech) on a background executor.
+Creates Detector and DepthEstimator on background executor.
+Requests camera permission and starts CameraX:
+bindCameraUseCases(): sets up Preview + ImageAnalysis (OUTPUT_IMAGE_FORMAT_RGBA_8888) and an analyzer.
+Reuses a bitmapBuffer to reduce allocations; copies pixel buffer from imageProxy plane 0 via copyPixelsFromBuffer.
+Rotates (and mirrors for front camera) into rotatedBitmap.
+Implements a 3‑step pipeline (frameStep % totalPipelineSteps):
+Step 0: detectionExecutor -> detector.detect(rotatedBitmap,...)
+Step 1: depthExecutor -> depthEstimator.estimateDepth(rotatedBitmap) and post depthMap to overlay
+Step 2: runOnUiThread that issues queued speech (speakGuidance)
+Updates frame timestamps & metrics used for HUD.
+DetectorListener implementation:
+onEmptyDetect(): clears overlay; tries wall detection using depthMap and speaks "Wall ahead Xm" or "Path clear" with persistence counters.
+onDetect(): receives boundingBoxes + inferenceTime, sets overlay results and then:
+analyzeRegions() — determines whether left/center/right/above/below slots are occupied by checking clsName suffix.
+generateNavigationGuidance() — core logic that:
+clusters people by depth,
+produces group guidance or single object guidance,
+enforces safety priority (below -> stop, above -> duck),
+produces movement suggestions based on region occupancy.
+Uses object persistence (objectHistory map + ObjectTrack) and various cooldowns to avoid repeated speech.
+Other features: HUD update (updateHud), wall detection (detectWallFromDepth), median patch depth sampling (getMedianDepthPatch), conversion RawDepth.toMeters uses DEPTH_SCALE_FACTOR = 0.0025f.
+Call flow (step-by-step execution path)
+
+App start (MainActivity.onCreate)
+
+UI inflated (ActivityMainBinding).
+Executors created.
+On cameraExecutor thread:
+TTS constructed and OnInitListener sets ttsReady.
+Detector constructed (loads YOLOv8 TFLite, sets up Interpreter + delegates, reads input/output shape and labels).
+DepthEstimator constructed (loads MiDaS TFLite, sets up interpreter + delegates).
+Permissions checked; camera started if granted.
+CameraX and ImageAnalysis
+
+bindCameraUseCases -> Preview + ImageAnalysis built; analyzer set with cameraExecutor.
+For every frame (ImageProxy):
+Copy NV21/RGBA buffer into shared bitmapBuffer using copyPixelsFromBuffer.
+Rotate/mirror to produce rotatedBitmap matching display orientation.
+Pipeline scheduling using frameStep:
+Step 0 (detection): detectionExecutor executes Detector.detect(rotatedBitmap, screenWidth, screenHeight).
+Detector:
+Resize to model input dims, create TensorImage, apply NormalizeOp + CastOp.
+Run interpreter.run(imageBuffer, outputTensorBuffer).
+Postprocess via bestBox():
+Parse output float array; reconstruct detections; append region suffixes; apply NMS.
+Call detectorListener.onDetect or onEmptyDetect accordingly (MainActivity receives).
+Step 1 (depth): depthExecutor runs DepthEstimator.estimateDepth(rotatedBitmap).
+DepthEstimator:
+Resize bitmap to model input dims.
+Build input tensor (float array or ByteBuffer depending on quantization).
+Run interpreter.run(input, output).
+Build rawDepth Array<FloatArray> from model output (dequantized if necessary).
+Return DepthResult(rawDepthArray).
+MainActivity updates overlay.setDepthMap(rawDepthArray) on UI thread.
+Step 2: UI thread drains speech queue and/or issues pending TTS.
+After detection callback (MainActivity.onDetect)
+
+overlay.setResults(filteredBoxes) to draw boxes.
+analyzeRegions and generateNavigationGuidance compute textual guidance using depths sampled through getBoxDepth (median patch) and RawDepth.toMeters.
+objectHistory updated for persistence; speakGuidance invoked with cooldowns/queueing.
+Important variables/state and their roles
+
+bitmapBuffer: reused Bitmap for copying raw camera pixels (reduces GC).
+rotatedBitmap: frame rotated to proper orientation for models.
+depthMap: Array<FloatArray>? — single latest depth heatmap used by overlay and guidance.
+frameStep: cycles pipeline over detection/depth/speech to balance CPU.
+detectionExecutor/depthExecutor: separate single-thread executors isolate workloads.
+objectHistory: tracks objects across frames to avoid repeated alerts.
+spokenObjectTimestamps, speechQueue, SPEECH_COOLDOWN_MS, OBJECT_ALERT_COOLDOWN_MS: TTS debouncing.
+DEPTH_SCALE_FACTOR & RawDepth.toMeters: convert model raw depth metric to meters (assumes inverse-depth calibration).
+WALL_* constants: thresholds and persistence for classifying a vertical wall.
+Algorithms & concepts used (with brief theoretical basis and what to read)
+
+CameraX ImageAnalysis (Android)
+
+Purpose: efficient camera streaming + image frames for ML. See Android CameraX docs for analyzer patterns and threading.
+Reference: "CameraX" guide — developer.android.com/training/camerax
+TensorFlow Lite Interpreter + Delegates (NNAPI/GPU)
+
+Delegates accelerate inference on device-specific accelerators. Code tries NNAPI first, then GPU delegate (CompatibilityList), then CPU threads.
+Reference: TensorFlow Lite delegates documentation — tensorflow.org/lite/performance/delegates
+Image preprocessing: NormalizeOp + CastOp (TensorFlow Lite Support)
+
+Normalization to [0,1] or [-1,1] depending on model expectation, casting to FLOAT32.
+Reference: TensorFlow Lite Support image preprocessing docs.
+YOLO-style postprocessing & decoding
+
+The detector reads per-element outputs (cx,cy,w,h + per-class confidences), reconstructs boxes and applies NMS.
+Non-maximum suppression (NMS) removes overlapping detections using IoU (Intersection over Union).
+Reference: original YOLO papers (Joseph Redmon et al.) and many YOLOv5/YOLOv8 decoding notes on how tensors map to boxes. See "Understanding YOLO" articles and TFLite YOLO examples.
+MiDaS / monocular depth (relative depth)
+
+MiDaS outputs relative depth or inverse depth which requires a scale or calibration to convert to meters. The code treats the raw output as inverse depth and uses meters = 1/(raw * scale).
+Reference: MiDaS papers and the MiDaS GitHub (Intel/isl) discuss relative depth and scale ambiguity. See MiDaS v2 papers/repository and typical postprocessing guidance.
+Quantization (UINT8/INT8)
+
+Models can be quantized; interpreter provides quantizationParams.scale & zeroPoint. Dequantization: real = scale * (qVal - zeroPoint).
+Reference: TensorFlow Lite quantization docs.
+Median patch sampling
+
+Robust to noise: median of a small local patch reduces outlier effect in depth samples used to estimate object distance.
+Reference: common image processing/statistics technique; e.g., median filter / robust estimators.
+Debouncing & persistence
+
+Object persistence across frames and cooldowns for speech avoid flicker and repeated alerts. This is standard UX practice in assistive navigation apps.
+Potential pitfalls and recommendations (explicit)
+
+Depth-to-meters calibration:
+The mapping meters = 1/(raw * DEPTH_SCALE_FACTOR) is a heuristic. MiDaS typically supplies relative depth; absolute conversion needs calibration or stereo baseline/scale estimation. Validate with ground truth or use learned scale.
+Thread-safety / timing:
+Shared variables (frameStep, depthMap, objectHistory) are accessed from different threads; MainActivity predominantly updates UI state on runOnUiThread, but be careful with concurrent writes (use synchronized or dispatch to main thread when updating UI-bound collections).
+Reusing bitmapBuffer:
+copyPixelsFromBuffer expects correct pixel configuration and row stride. Current code uses plane 0 buffer; on some devices the layout may differ; ensure that ImageAnalysis.OUTPUT_IMAGE_FORMAT_RGBA_8888 indeed yields a single-plane buffer or handle multi-plane correctness.
+Labeling scheme:
+Detector appends region suffix to clsName (e.g., "person-left"). That becomes object ID in objectHistory, causing separate tracking for the same physical object if it moves between regions. Consider using class+spatial hash for stable tracking or integrate a lightweight tracker (SORT/ByteTrack) if persistence is critical.
+Depth array indexing:
+Multiple places compute centerX = ((x1+x2)/2 * (depthArray[0].size - 1)).toInt() etc. Bound checks are present but ensure no negative indices; always coerce to valid range.
+Where to read for verification & deeper explanations
+
+TensorFlow Lite docs (Interpreter, delegates, quantization, support libs):
+https://www.tensorflow.org/lite
+CameraX ImageAnalysis guide:
+https://developer.android.com/training/camerax
+YOLO / object detection decoding & NMS:
+YOLO paper series and practical guides (search "YOLO detection decode NMS tflite").
+MiDaS / monocular depth estimation:
+MiDaS GitHub and papers (MiDaS v2) — discuss relative depth output and scale ambiguity.
+Android TextToSpeech and best practices:
+https://developer.android.com/reference/android/speech/tts/TextToSpeech
+Concise connectivity map (single-line references)
+
+MainActivity constructs Detector and DepthEstimator → Detector uses Interpreter (TFLite) + labels → Detector.detect(...) → returns via DetectorListener to MainActivity → MainActivity updates OverlayView (setResults) and uses depthMap to compute distances → DepthEstimator.estimateDepth returns raw depth array → MainActivity sets overlay.setDepthMap(...) → OverlayView draws boxes + depth labels → MainActivity uses TTS and objectHistory to issue spoken guidance.

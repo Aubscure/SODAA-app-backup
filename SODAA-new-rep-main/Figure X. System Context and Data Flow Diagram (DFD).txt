@@ -1,0 +1,84 @@
+SODAA - Figure X: System Operating State Chart (Level 0)
+
+Purpose
+- Describe how the app moves through simple, easy-to-understand STATES while it runs.
+- Use plain language and show what causes the app to move from one state to another.
+
+Legend
+- STATE = a mode the app is in right now
+- EVENT = something that happens and makes the app move to a new state
+- OUTPUT = what the user hears or feels
+
+States and Transitions
+1) App Launch → STATE: Initializing
+   - What happens: App starts, sets up Text-to-Speech, prepares camera, prepares models.
+   - Moves to: Permissions Check when setup begins.
+
+2) STATE: Permissions Check
+   - What happens: If needed, a permission pop‑up appears as an overlay on top of the app (the app stays on screen).
+   - EVENT: Permission granted → overlay disappears and the app continues to Camera Ready.
+   - EVENT: Permission denied → OUTPUT: “You need to allow permission to use the app”, then the app quits.
+
+3) STATE: Camera Ready
+   - What happens: Camera view starts. App shows loading overlay until everything is ready.
+   - EVENT: Models and TTS ready → go to Live Loop.
+
+4) STATE: Live Loop (3-step cycle across frames)
+   - Purpose: Keep the phone smooth by spreading work over frames.
+   - The loop repeats these sub-states:
+     4a) SUB-STATE: Detect Step
+         - Finds objects and their positions in the view.
+         - Also measures scene brightness for low-light safety.
+         - Next: Depth Step.
+     4b) SUB-STATE: Depth Step
+         - Estimates distances (near/far) in the scene.
+         - Next: Guidance Step.
+     4c) SUB-STATE: Guidance Step
+         - Decides what to say based on objects and distances.
+         - OUTPUT examples: “move left”, “stop”, “path clear”.
+         - Then return to Detect Step and continue.
+
+Interrupt States (safety can interrupt at any time)
+5) INTERRUPT: Low Light Warning
+   - Trigger: Scene brightness stays below a safe level for several frames.
+   - ACTION: OUTPUT: “Low light detected, please be careful” and a vibration.
+   - Return: Back to the Live Loop when light improves.
+
+6) INTERRUPT: Critical Danger
+   - Trigger: Something is very close (e.g., around 1 meter or less) or very risky is seen.
+   - ACTION: OUTPUT: “CRITICAL DANGER: Close obstacle detected. Stop now!”
+   - Return: Back to the Live Loop after the danger lowers or the view changes.
+
+Support States
+7) STATE: Speaking
+   - What happens: The app is saying a short instruction.
+   - Notes: New messages are queued to avoid talking over itself.
+   - Return: Back to the Live Loop when speech ends.
+
+8) STATE: Paused/Background
+   - Trigger: User leaves the app temporarily or the app is temporarily paused.
+   - What happens: Camera is unbound; heavy work stops.
+   - Return: Back to Camera Ready when the user returns.
+
+9) STATE: Shutdown
+    - Trigger: App closes.
+    - What happens: Stop camera, stop speech, clean up resources.
+
+Simple Event Map (What moves the app between states)
+- Launch → Initializing → Permissions Check → (granted) → Camera Ready → Live Loop
+- Live Loop cycles: Detect Step → Depth Step → Guidance Step → Detect Step (repeat)
+- At any time during Live Loop:
+  - Low light (sustained) → Low Light Warning → back to Live Loop when brighter
+  - Very close obstacle → Critical Danger → back to Live Loop when safer
+- User leaves app temporarily → Paused/Background → returns → Camera Ready → Live Loop
+- User exits → Shutdown
+
+What the User Experiences (Outputs)
+- Normal movement: short, clear speech (e.g., “move left”, “path clear”).
+- Low light: one short warning and a vibration.
+- Critical danger: immediate strong warning to stop.
+ - On first open: a camera permission pop‑up overlays the app. If you allow, the pop‑up closes and the app continues; if you don’t allow, the app shows a short message and closes.
+
+Notes
+- The app runs entirely on the phone and works offline.
+- Camera frames are processed in small steps so guidance stays responsive.

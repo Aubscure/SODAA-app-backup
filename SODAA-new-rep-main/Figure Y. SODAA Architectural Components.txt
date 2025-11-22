@@ -1,0 +1,54 @@
+SODAA - Figure Y: Architectural Components (Static Structure)
+
+Purpose
+- Show the main software modules and how they depend on each other.
+- This describes the static building blocks, not the timing.
+
+Main Components
+1) Camera Layer (CameraX)
+   - Provides live frames from the phone camera.
+   - Delivers frames to the app’s analysis pipeline.
+
+2) Frame Preprocessing
+   - Rotates, scales, and formats each frame as needed for the models.
+   - Ensures a consistent input size for detection and depth models.
+
+3) YOLOv8 Object Detection (TensorFlow Lite)
+   - Model file stored in assets (e.g., new_best_float32.tflite).
+   - Detects objects in the frame (e.g., person, car, etc.).
+   - Uses label names from model metadata or the labels file in assets (example_label_file.txt) when needed.
+   - Output: list of bounding boxes with class names and confidence.
+
+4) MiDaS Monocular Depth Estimation (TensorFlow Lite)
+   - Model file stored in assets (e.g., Midas-V2_w8a8.tflite).
+   - Estimates distance information per pixel (how far things are from the camera).
+   - Output: depth map used to compute distances for objects and global proximity.
+
+5) Guidance Logic (Decision Engine)
+   - Combines detection (what and where) with depth (how far) to produce navigation advice.
+   - Includes lateral navigation rules (center/left/right/above/below).
+   - Implements safety-first policies and cooldowns to avoid repeating speech too often.
+
+6) Safety Layer: Sensor Conflict Resolution Protocol (SCRP)
+   - Resolves conflicts when object detection and depth estimation disagree.
+   - If there is doubt and risk, chooses the safer action (e.g., advise stop).
+
+7) Output Layer
+   - Google Text-to-Speech (TTS): speaks short instructions (e.g., "move left", "stop").
+   - Optional vibration for urgent conditions (e.g., low light).
+
+8) Support Utilities
+   - Overlay rendering (visual debug overlay for development/testing).
+   - Metrics (timings, performance, and accuracy indicators for internal tuning).
+
+Key Dependency Direction (Left to Right)
+CameraX → Preprocessing → YOLOv8 (TFLite) ↔ MiDaS (TFLite) → Guidance Logic → TTS/Vibration
+
+- YOLOv8 and MiDaS both operate on the camera frames, each producing different insights (objects vs. distances).
+- Guidance Logic consumes both results to decide what to say.
+- TTS converts text guidance to audio output.
+
+Assets
+- Object detection model (.tflite) and labels file (.txt) are in assets.
+- Depth model (.tflite) is also in assets.
+- Keeping these files in assets ensures offline operation and fast local loading.

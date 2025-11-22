@@ -1,0 +1,161 @@
+@startuml
+!theme plain
+skinparam backgroundColor #FFFFFF
+skinparam shadowing false
+skinparam defaultFontSize 12
+skinparam activityFontSize 10
+skinparam activityBackgroundColor #E8F4FD
+skinparam activityBorderColor #2E86AB
+skinparam activityFontColor #000000
+skinparam noteBackgroundColor #FFF2CC
+skinparam noteBorderColor #D6B656
+
+title SODAA - Overall Application Flow (Simple Flowchart)
+
+start
+
+partition "System" {
+  :Launch app and build UI;
+  :Is camera permission granted?;
+}
+if (yes) then (yes)
+  partition "MainActivity" {
+    :Start CameraX preview and analyzer;
+    :Create background workers for detection and depth;
+    :Init TTS, Detector and DepthEstimator;
+  }
+else (no)
+  partition "System" {
+    :Request permission and wait;
+    :Stop until permission granted;
+  }
+endif
+
+partition "Readiness" {
+  :Are TTS, Detector, Depth and Camera ready?;
+}
+if (ready) then (yes)
+  partition "MainActivity" {
+    :Show "System Ready" and the chosen delegate type;
+  }
+else (no)
+  partition "System" {
+    :Keep waiting until ready;
+  }
+endif
+
+partition "CameraX" {
+  :Provide a camera frame (RGBA);
+}
+partition "MainActivity" {
+  :Copy and rotate the frame as needed;
+  :Run a 3-step cycle: detection → depth → integrate speech;
+  :Which pipeline step is this? (detection / depth / integrate);
+}
+if (detection) then (yes)
+  partition "MainActivity" {
+    :Check darkness level of the frame;
+    note right
+    Darkness is checked on detection-step frames.
+    If very dark for several frames, a high-priority
+    warning is raised, suppressing other guidance
+    during the active period.
+    end note
+  }
+  partition "Detector" {
+    :Resize and prepare the image for the model;
+  }
+  partition "TensorFlow Lite" {
+    :Run the YOLO model to get boxes;
+  }
+  partition "DelegateManager" {
+    :Choose GPU or CPU for inference;
+  }
+  partition "Detector" {
+    :Filter and group boxes, then send to MainActivity;
+  }
+  partition "MainActivity" {
+    :Run SCRP (Safety Governor) with detections + depth;
+    note right
+    SCRP evaluates two safety rules:
+    1) Identity conflict at high confidence + flat depth → Stop immediately.
+    2) Low confidence but critical proximity from depth → Critical danger.
+    If a rule triggers, it overrides normal guidance.
+    end note
+  }
+elseif (depth) then (yes)
+  partition "DepthEstimator" {
+    :Resize and prepare image for depth model;
+  }
+  partition "TensorFlow Lite" {
+    :Run the depth model and return a depth map;
+  }
+  partition "DepthEstimator" {
+    :Send depth map to MainActivity;
+  }
+else (integrate)
+  partition "MainActivity" {
+    :Choose guidance: SCRP override or normal navigation;
+    :Speak queued messages if any, and manage cooldowns;
+    note right
+    Coordination:
+    - MainActivity merges detection and depth results.
+    - SCRP output has priority over normal guidance.
+    - Darkness warning preempts non-darkness messages.
+    - TTS respects per-object and global cooldowns.
+    end note
+  }
+endif
+
+partition "MainActivity" {
+  :Do we have detections?;
+}
+if (yes) then (yes)
+  partition "MainActivity" {
+    :Update HUD and prepare simple guidance;
+    :Run SCRP once more with current context (optional);
+    :Select final guidance (SCRP override if present);
+  }
+  partition "OverlayView" {
+    :Draw boxes with distances;
+  }
+  partition "TextToSpeech" {
+    :Speak guidance clearly and briefly;
+    note right
+    TTS receives a single short message per cycle.
+    If SCRP produced an override, it is spoken.
+    Darkness warnings interrupt immediately when active.
+    end note
+  }
+else (no)
+  partition "MainActivity" {
+    :Try wall detection using depth data;
+    :Is a wall ahead?;
+  }
+  if (wall) then (yes)
+    partition "TextToSpeech" {
+      :Speak: "Wall ahead X meters";
+    }
+  else (no)
+    partition "TextToSpeech" {
+      :Speak: "Path clear, move forward";
+    }
+  endif
+  partition "OverlayView" {
+    :Clear overlay visuals;
+  }
+endif
+
+partition "MainActivity" {
+  :Is the app still running?;
+}
+if (yes) then (yes)
+  :Get next frame and repeat;
+else (no)
+  partition "System" {
+    :Clean up TTS, Detector, Depth, delegates and workers;
+  }
+  end
+endif
+
+@enduml

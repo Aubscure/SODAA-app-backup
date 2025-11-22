@@ -1,0 +1,534 @@
+================================================================================
+Darkness Detection System - Simple Explanation
+================================================================================
+
+This document explains the darkness detection feature in plain language that
+anyone can understand, even without technical knowledge. Think of it like
+explaining how a nightlight works to a friend who isn't an electrician.
+
+
+================================================================================
+WHY: Why Do We Need Darkness Detection?
+================================================================================
+
+Imagine you're walking through your house in the middle of the night with all
+the lights off. Your eyes can see some things, but not very well. You might
+bump into furniture, miss a step, or not see obstacles in your path.
+
+Now imagine you're using a navigation app on your phone that helps you avoid
+obstacles. During the day, the app works great - it can see everything clearly
+through the camera and warns you about objects ahead. But when it gets dark,
+the camera can't see as well, just like your eyes can't.
+
+This is why darkness detection exists:
+
+1. PROTECTION: When it's too dark, the app knows that its "eyes" (the camera)
+   aren't working as well. It warns you that it might not detect obstacles
+   reliably, so you can be extra careful.
+
+2. TRUST: The app is honest with you. Instead of giving you navigation
+   instructions when it can't see properly (which could be dangerous), it tells
+   you: "Hey, I can't see very well right now - please be careful!"
+
+3. SAFETY FIRST: Better to warn you that visibility is poor than to pretend
+   everything is fine and risk giving bad navigation advice.
+
+Think of it like a weather warning on your phone. When a storm is coming, your
+phone doesn't try to give you normal weather information - it warns you about
+the dangerous conditions instead. Darkness detection does the same thing for
+poor lighting conditions.
+
+
+================================================================================
+WHEN: When Does Darkness Detection Activate?
+================================================================================
+
+Darkness detection works like a security system with multiple checks:
+
+TIMING 1: Checking Every Frame
+------------------------------
+The app checks how bright or dark the scene is every single time it processes
+a camera frame during the detection step. Think of it like a security guard
+checking the lighting in a hallway every few seconds.
+
+TIMING 2: Counting Dark Frames
+-------------------------------
+The app doesn't panic after just one dark frame. Instead, it counts how many
+consecutive dark frames it sees. It only activates when it sees 5 dark frames
+in a row.
+
+Why wait for 5 frames? Think of it like this: if you blink, you see darkness
+for a split second, but that doesn't mean it's nighttime. But if you open your
+eyes and it's still dark for several seconds, then you know it's actually dark.
+
+So if the camera sees:
+- Frame 1: Dark (count = 1)
+- Frame 2: Dark (count = 2)
+- Frame 3: Dark (count = 3)
+- Frame 4: Dark (count = 4)
+- Frame 5: Dark (count = 5) → ACTIVATE WARNING!
+
+TIMING 3: Cooldown Period
+--------------------------
+Once a darkness warning is given, the app won't give another warning for at
+least 5 seconds (5000 milliseconds). This prevents the phone from constantly
+repeating "it's dark, it's dark, it's dark" like a broken record.
+
+Think of it like a smoke alarm - it beeps once, waits a bit, then checks again.
+If the smoke is still there, it beeps again. But it doesn't beep continuously
+in one long annoying sound.
+
+TIMING 4: Recovery
+------------------
+When the lighting improves (brightness goes above the threshold), the darkness
+detection immediately recognizes this and turns off the warning. It's like
+walking from a dark room into a well-lit room - you instantly know you can see
+better again.
+
+The app does the same thing - as soon as it sees enough light again, it stops
+the warning and resumes normal navigation guidance.
+
+
+================================================================================
+WHERE: Where Does Darkness Detection Happen?
+================================================================================
+
+PHYSICAL LOCATION: On Your Phone
+---------------------------------
+All the darkness detection happens entirely on your phone. The app doesn't send
+images to the internet or to any servers. It's all processed locally, which
+means:
+- It's fast (no waiting for internet)
+- It's private (your images stay on your device)
+- It works offline (no internet connection needed)
+
+IN THE CODE: MainActivity.kt
+-----------------------------
+If you're curious about the technical side, the darkness detection code lives
+in a file called "MainActivity.kt" in the app. This is the main control center
+of the app, where all the different features coordinate with each other.
+
+SPECIFIC FUNCTIONS:
+-------------------
+1. checkDarkness() - This is the main function that examines each camera frame
+   and decides if it's too dark. Think of it as the "light meter" that measures
+   brightness.
+
+2. startContinuousVibration() - When darkness is detected, this function tells
+   your phone to vibrate continuously to get your attention.
+
+3. stopVibration() - When lighting improves, this function stops the vibration.
+
+IN THE PROCESSING PIPELINE:
+----------------------------
+Darkness detection happens during what's called the "detection step" of the
+app's processing cycle. Here's a simplified version of what happens:
+
+1. Camera takes a picture → Frame captured
+2. Detection step begins:
+   a) Check darkness level (darkness detection)
+   b) Run object detection (YOLO model)
+   c) Send results to navigation system
+3. Depth step: Estimate distances
+4. Integration step: Combine everything and give guidance
+
+Darkness detection runs FIRST in the detection step, before object detection.
+This makes sense - you want to know if it's too dark to see before you try to
+identify objects.
+
+
+================================================================================
+WHO: Who (or What) is Involved?
+================================================================================
+
+THE MAIN CHARACTERS:
+--------------------
+
+1. THE CAMERA
+   Role: The "eyes" of the app
+   What it does: Takes pictures continuously, many times per second
+   Think of it as: A security camera that's always watching
+
+2. THE BRIGHTNESS CALCULATOR
+   Role: Measures how much light is in each picture
+   What it does: Looks at samples of pixels from the image and calculates an
+                 average brightness score
+   Think of it as: A light meter that photographers use to measure light levels
+
+3. THE DARKNESS COUNTER
+   Role: Keeps track of how many dark frames have been seen in a row
+   What it does: Counts from 0 to 5, resets when it sees a bright frame
+   Think of it as: A tally counter that clicks each time it sees darkness
+
+4. THE WARNING SYSTEM
+   Role: Alerts you when it's too dark
+   What it does: Speaks a warning message and makes your phone vibrate
+   Think of it as: An alarm clock that wakes you up, but instead of waking you,
+                   it warns you about poor visibility
+
+5. THE SPEECH SYSTEM (TTS)
+   Role: Converts text into spoken words
+   What it does: Says "Low light detected, please be careful" out loud
+   Think of it as: A voice assistant like Siri or Alexa, but focused on
+                   safety warnings
+
+6. THE VIBRATION MOTOR
+   Role: Makes your phone vibrate
+   What it does: Creates physical vibrations you can feel, even if you can't
+                 hear the audio warning
+   Think of it as: The vibration you feel when your phone rings - but this one
+                   is a warning vibration
+
+HOW THEY WORK TOGETHER:
+-----------------------
+Imagine a team working together:
+
+1. Camera takes a picture and shows it to the Brightness Calculator
+2. Brightness Calculator measures the light and tells the Darkness Counter
+3. Darkness Counter keeps track: "That's 1 dark frame... 2 dark frames... 3..."
+4. When it reaches 5, Darkness Counter tells the Warning System: "It's too dark!"
+5. Warning System immediately tells the Speech System: "Say the warning!"
+6. Warning System also tells the Vibration Motor: "Start vibrating!"
+7. Speech System speaks: "Low light detected, please be careful"
+8. Vibration Motor starts a repeating vibration pattern
+
+All of this happens automatically, without you needing to do anything. The team
+works together seamlessly to keep you safe.
+
+
+================================================================================
+HOW: How Does Darkness Detection Work?
+================================================================================
+
+This section explains the process step-by-step, using simple analogies.
+
+STEP 1: Taking a Sample
+------------------------
+When the camera captures a frame (picture), the app doesn't analyze every single
+pixel - that would be too slow, like reading every word in a book when you just
+need to know the general theme.
+
+Instead, it takes a sample:
+- It looks at every 32nd pixel across the image
+- Think of it like reading every 10th page of a book to get the general idea
+- This is much faster but still gives an accurate picture of overall brightness
+
+Analogy: Imagine you're trying to figure out if a room is dark. You don't need
+to look at every square inch of every wall. You can just glance around and get
+a general sense of the lighting. That's what the app does - it "glances" at
+representative pixels.
+
+STEP 2: Calculating Brightness
+-------------------------------
+For each sampled pixel, the app calculates its "perceived brightness" using a
+formula that mimics how human eyes see brightness. Our eyes are more sensitive
+to green light than red or blue, so the formula weights colors accordingly:
+- Red contributes 30% to brightness
+- Green contributes 59% to brightness (most important!)
+- Blue contributes 11% to brightness
+
+The app then averages all these brightness values to get one number representing
+how bright the whole scene is.
+
+Analogy: Imagine you're rating the brightness of a room on a scale of 0-255:
+- 0 = completely black, pitch dark
+- 255 = bright white, like looking at the sun
+- 15 = very dark, like a moonless night
+- 100 = dimly lit, like a candle-lit room
+- 200 = well-lit, like a bright office
+
+STEP 3: Comparing to Threshold
+-------------------------------
+The app compares the calculated brightness to a threshold of 15 (on the 0-255
+scale). If the brightness is below 15, it considers the frame "dark."
+
+Why 15? This number was chosen because:
+- It's dark enough to significantly impact camera performance
+- But not so sensitive that normal indoor lighting triggers false alarms
+- It represents a level where object detection becomes unreliable
+
+Analogy: Think of a thermostat. If you set it to 72°F, the heater turns on when
+the temperature drops below 72. The darkness detection threshold of 15 works the
+same way - when brightness drops below 15, the "darkness alarm" turns on.
+
+STEP 4: Counting Consecutive Dark Frames
+-----------------------------------------
+When a dark frame is detected (brightness < 15), the app increments a counter.
+When a bright frame is detected (brightness ≥ 15), the counter resets to zero.
+
+The app only triggers a warning when the counter reaches 5 (meaning 5 dark
+frames in a row).
+
+Why 5 frames? This prevents false alarms from:
+- Brief shadows (like walking past a tree)
+- Temporary occlusions (like someone walking in front of the camera)
+- Camera glitches or processing errors
+
+Analogy: Think of a car's check engine light. It doesn't turn on after one
+strange sensor reading - it waits for multiple readings to confirm there's
+actually a problem. Darkness detection does the same thing - it waits for
+confirmation before alarming.
+
+STEP 5: Triggering the Warning
+-------------------------------
+When 5 consecutive dark frames are detected AND enough time has passed since
+the last warning (cooldown period), the app:
+
+a) Sets a flag: isDarknessActive = true
+   This tells all other parts of the app: "Darkness warning is active!"
+   Other features (like navigation guidance) will be suppressed while this is
+   true, because the app can't see well enough to give reliable guidance.
+
+b) Speaks the warning: "Low light detected, please be careful"
+   The app uses Text-to-Speech to say this message out loud. It interrupts any
+   other messages that might be playing, because safety warnings are the highest
+   priority.
+
+c) Starts vibration: The phone begins a repeating vibration pattern
+   - First, a strong 400ms vibration to get attention
+   - Then, a repeating pattern: vibrate for 1 second, pause for 300ms, repeat
+   - This continues until lighting improves
+
+Analogy: Think of a fire alarm. When smoke is detected:
+1. A flag is set (alarm is active)
+2. An audible alarm sounds (the beeping)
+3. Strobe lights flash (visual warning)
+4. Normal activities stop (people evacuate)
+
+Darkness detection works similarly:
+1. Flag is set (darkness is active)
+2. Audio warning plays (speech)
+3. Vibration starts (haptic warning)
+4. Normal navigation stops (other guidance is suppressed)
+
+STEP 6: Maintaining the Warning
+--------------------------------
+While isDarknessActive is true, the app:
+- Continues checking brightness every frame
+- Keeps vibration going (continuous pattern)
+- Suppresses all non-darkness guidance messages
+- Only allows darkness-related messages to be spoken
+
+This continues until lighting improves.
+
+STEP 7: Recovery
+----------------
+When the app detects that brightness has improved (brightness ≥ 15), it:
+
+a) Resets the counter: darknessCounter = 0
+   The app is no longer counting dark frames
+
+b) Clears the flag: isDarknessActive = false
+   This tells other parts of the app: "We can see again! Normal operation can
+   resume."
+
+c) Stops vibration: The continuous vibration pattern is cancelled
+   Your phone stops vibrating
+
+d) Allows normal guidance: Navigation guidance can resume
+   The app can now give you normal obstacle avoidance instructions again
+
+Analogy: Think of a car's traction control. When the wheels slip, it activates
+and takes control. But as soon as you regain traction, it turns off and lets
+you drive normally again. Darkness detection works the same way - it takes
+control when needed, then steps back when conditions improve.
+
+
+================================================================================
+REAL-WORLD EXAMPLE: Walking Through Your Day
+================================================================================
+
+Let's follow a typical day to see how darkness detection works in practice:
+
+SCENARIO 1: Walking Indoors During the Day
+-------------------------------------------
+8:00 AM - You're walking through your well-lit kitchen:
+- Brightness: 180 (very bright)
+- Darkness counter: 0
+- Status: Normal operation
+- Guidance: "Path clear, move forward"
+
+Nothing happens with darkness detection because it's bright enough.
+
+SCENARIO 2: Entering a Dark Room
+---------------------------------
+2:00 PM - You walk from a bright hallway into a dark closet:
+- Frame 1: Brightness drops to 12 (dark) → Counter: 1
+- Frame 2: Brightness still 12 (dark) → Counter: 2
+- Frame 3: Brightness still 11 (dark) → Counter: 3
+- Frame 4: Brightness still 13 (dark) → Counter: 4
+- Frame 5: Brightness still 12 (dark) → Counter: 5 → WARNING TRIGGERED!
+
+What you experience:
+- Your phone vibrates strongly (400ms buzz)
+- Then starts repeating vibration pattern (buzz...pause...buzz...pause...)
+- You hear: "Low light detected, please be careful"
+- Navigation guidance stops (no more "move left" or "path clear" messages)
+- Vibration continues as long as you stay in the dark closet
+
+SCENARIO 3: Brief Shadow (False Alarm Prevention)
+--------------------------------------------------
+3:00 PM - You walk past a tree, creating a brief shadow:
+- Frame 1: Brightness drops to 10 (shadow) → Counter: 1
+- Frame 2: Brightness drops to 8 (shadow) → Counter: 2
+- Frame 3: Brightness returns to 150 (out of shadow) → Counter: 0 (RESET)
+
+What you experience:
+- Nothing! No warning is triggered
+- The app correctly ignores the brief shadow
+- Normal navigation continues
+
+This is why we count 5 frames - to avoid false alarms from brief shadows.
+
+SCENARIO 4: Walking at Night
+-----------------------------
+8:00 PM - You're walking outside at night with only streetlights:
+- Brightness: 8-12 (consistently dark)
+- After 5 frames, warning triggers
+- Your phone: "Low light detected, please be careful" + continuous vibration
+- You know to be extra careful because the app can't see well
+
+SCENARIO 5: Turning on a Light
+-------------------------------
+8:05 PM - You turn on your phone's flashlight or enter a well-lit area:
+- Brightness jumps to 200 (bright)
+- Darkness counter: 0 (immediately reset)
+- isDarknessActive: false (cleared)
+- Vibration stops immediately
+- Normal navigation guidance resumes: "Path clear, move forward"
+
+You're back to normal operation!
+
+
+================================================================================
+KEY NUMBERS AND SETTINGS (The Technical Details)
+================================================================================
+
+If you're curious about the specific numbers used, here they are:
+
+BRIGHTNESS THRESHOLD: 15
+- Range: 0-255 (0 = black, 255 = white)
+- Meaning: If brightness is below 15, the frame is considered "dark"
+- Why this number: Chosen to catch truly dark conditions while avoiding false
+  alarms from normal indoor lighting
+
+DARKNESS THRESHOLD: 5 frames
+- Meaning: Need 5 consecutive dark frames to trigger warning
+- Why this number: Balances sensitivity (catching real darkness quickly) with
+  stability (avoiding false alarms from brief shadows)
+
+COOLDOWN PERIOD: 5 seconds (5000 milliseconds)
+- Meaning: Won't give another warning for 5 seconds after the last one
+- Why this number: Prevents annoying repeated warnings while still checking
+  frequently enough to catch changes in lighting
+
+SAMPLING STRIDE: 32 pixels
+- Meaning: Checks every 32nd pixel instead of every pixel
+- Why: Much faster processing (1024x faster for a typical image) while still
+  getting accurate brightness measurements
+
+VIBRATION PATTERN: 400ms initial, then 1000ms on / 300ms off (repeating)
+- Meaning: Strong initial vibration to get attention, then continuous pattern
+- Why: Ensures you notice the warning even if audio is off or you're distracted
+
+
+================================================================================
+HOW IT COORDINATES WITH OTHER FEATURES
+================================================================================
+
+Darkness detection doesn't work in isolation - it coordinates with other parts
+of the app:
+
+WITH NAVIGATION GUIDANCE:
+-------------------------
+- When darkness is active: All navigation guidance is suppressed
+  - No "move left" or "move right" messages
+  - No "wall ahead" messages
+  - No "path clear" messages
+- Why: The app can't see well enough to give reliable navigation advice
+- Exception: Darkness warnings themselves are still spoken
+
+WITH OBJECT DETECTION:
+----------------------
+- Object detection (YOLO) still runs even when darkness is active
+- But: Its results are not used for navigation guidance
+- Why: Keep detection running so it can immediately resume when lighting
+  improves, but don't trust its results in the dark
+
+WITH DEPTH ESTIMATION:
+----------------------
+- Depth estimation still runs even when darkness is active
+- But: Its results are not used for navigation guidance
+- Why: Same as object detection - keep it running for quick recovery
+
+WITH SCRP (Safety Governor):
+----------------------------
+- SCRP overrides are suppressed when darkness is active
+- Why: Darkness warnings take absolute priority over all other safety messages
+- Exception: Only darkness warnings can be spoken during darkness state
+
+WITH TEXT-TO-SPEECH:
+--------------------
+- Darkness warnings interrupt any ongoing speech
+- Darkness warnings bypass cooldown timers (always spoken immediately)
+- Why: Safety warnings need immediate attention, even if another message was
+  playing
+
+
+================================================================================
+COMMON QUESTIONS
+================================================================================
+
+Q: Why doesn't the app just use the phone's built-in light sensor?
+A: Many phones don't have ambient light sensors, or they're not accessible to
+   app developers. By analyzing the camera image directly, the app works on any
+   phone and gives a more accurate reading of what the camera can actually see.
+
+Q: Can I adjust the sensitivity?
+A: Currently, the thresholds are fixed at optimal values. Future versions might
+   allow user customization, but the current settings work well for most users.
+
+Q: What if I'm in a dark room but have my phone's flashlight on?
+A: The flashlight will illuminate the scene, making it bright enough that
+   darkness detection won't trigger. The app sees the light from the flashlight
+   and knows visibility is good.
+
+Q: Does darkness detection use battery?
+A: Very little! The brightness calculation is lightweight and only runs during
+   the detection step. The vibration uses slightly more battery, but only when
+   actively warning you.
+
+Q: What if I don't want vibration warnings?
+A: You can disable vibration in your phone's system settings, but the audio
+   warning will still play. The app respects your phone's vibration settings.
+
+Q: Can the app work in complete darkness?
+A: No camera-based system can work in complete darkness. The app needs at least
+   some light to see. However, it can work with very low light (like from
+   streetlights or phone screens), just not pitch-black conditions.
+
+
+================================================================================
+SUMMARY
+================================================================================
+
+Darkness detection is like having a co-pilot who constantly checks if you can
+see well enough to drive safely. When visibility is poor:
+
+1. It warns you immediately with voice and vibration
+2. It stops giving navigation advice (because it can't see well enough)
+3. It keeps monitoring, ready to resume normal operation when lighting improves
+
+The system is designed to be:
+- FAST: Detects darkness within 5 frames (less than a second)
+- RELIABLE: Avoids false alarms from brief shadows
+- UNOBTRUSIVE: Only warns when necessary, with cooldown periods
+- SAFE: Prioritizes your safety over convenience
+
+Think of it as a safety net - you hope you never need it, but you're glad it's
+there when conditions get dangerous.
+
+================================================================================
+End of Darkness Detection Explanation
+================================================================================
+

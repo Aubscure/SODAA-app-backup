@@ -1,0 +1,377 @@
+================================================================================
+SCRP (Safety Governor) - Complete Overview
+================================================================================
+
+WHAT: What is SCRP?
+================================================================================
+
+SCRP stands for "Safety Governor" - it is a safety override system that acts as
+a last line of defense in the SODAA navigation assistance application. SCRP
+monitors both object detection results (from YOLO) and depth estimation data
+to identify potentially dangerous situations that normal navigation guidance
+might miss or misclassify.
+
+SCRP operates as a "governor" because it has the authority to override normal
+navigation guidance messages with critical safety warnings when specific
+hazardous conditions are detected. It acts independently of the standard
+detection pipeline to catch edge cases and false negatives.
+
+Key Characteristics:
+- Override Authority: SCRP output takes priority over normal navigation guidance
+- Multi-Modal: Uses both detection confidence AND depth data together
+- Safety-First: Designed to prevent false negatives that could lead to accidents
+- Real-Time: Evaluates every frame when detections are present
+
+
+================================================================================
+WHEN: When does SCRP activate?
+================================================================================
+
+SCRP activates in two specific scenarios:
+
+1. WHEN OBJECTS ARE DETECTED (Primary Path):
+   - Triggered in the onDetect() callback after normal navigation guidance
+     is generated
+   - Evaluates the highest-confidence detection along with its depth properties
+   - Runs BEFORE the final guidance message is sent to Text-to-Speech
+   - If SCRP returns an override message, it replaces the normal guidance
+
+2. WHEN NO OBJECTS ARE DETECTED (Fallback Path):
+   - Triggered in onEmptyDetect() when YOLO finds no objects
+   - Uses global depth analysis to check for critical proximity obstacles
+   - Acts as a safety net when detection fails but depth shows danger
+
+Timing in Pipeline:
+- Detection Step: YOLO runs → Normal guidance generated → SCRP evaluates
+- Integration Step: SCRP override (if any) is selected as final guidance
+- Speech Step: Final guidance (SCRP or normal) is spoken via TTS
+
+Note: SCRP does NOT activate during darkness warnings, as darkness state
+suppresses all non-darkness guidance including SCRP overrides.
+
+
+================================================================================
+WHY: Why is SCRP needed?
+================================================================================
+
+SCRP addresses critical safety gaps in the navigation system:
+
+1. FALSE NEGATIVES (Missed Detections):
+   Problem: YOLO may fail to detect obstacles with high confidence, especially
+            in challenging conditions (poor lighting, unusual angles, occlusions)
+   Solution: SCRP Condition 2 checks depth data independently - if depth shows
+             a close obstacle (< 1.2m) but detection confidence is low (< 0.5),
+             it triggers a critical danger warning
+
+2. IDENTITY CONFLICTS (Misclassification):
+   Problem: YOLO might misclassify flat barriers (walls, vehicles, stairs) as
+            safe objects, or detect them with high confidence but the system
+            doesn't recognize the danger
+   Solution: SCRP Condition 1 identifies hazard classes (stairs, vehicles) with
+             high confidence (≥ 0.90) AND flat depth profile (low std-dev ≤ 0.10m)
+             to catch flat barriers that should trigger immediate stops
+
+3. DEPTH-DETECTION MISMATCH:
+   Problem: Detection and depth estimation can disagree - detection might be
+            confident about something far away, while depth shows something close
+   Solution: SCRP cross-validates both signals, using depth as ground truth
+             when detection confidence is suspiciously low
+
+4. SAFETY MARGIN:
+   Problem: Normal navigation guidance focuses on path planning, not emergency
+            situations
+   Solution: SCRP provides a dedicated safety layer that prioritizes immediate
+             danger warnings over navigation suggestions
+
+
+================================================================================
+WHERE: Where is SCRP implemented?
+================================================================================
+
+Primary Location:
+- File: app/src/main/java/com/surendramaran/yolov8tflite/MainActivity.kt
+- Class: MainActivity
+- Methods:
+  * runScrp() - Main SCRP evaluation logic (lines ~1019-1036)
+  * isStairOrVehicle() - Hazard class identification (lines ~1038-1042)
+  * getDepthStdDevMetersForBox() - Depth variance calculation (lines ~1044-1085)
+  * getGlobalCriticalProximity() - Global depth analysis (lines ~1087-1121)
+
+Integration Points:
+1. onDetect() method (line ~604):
+   - Called after normal navigation guidance is generated
+   - Receives filtered bounding boxes from YOLO
+   - Returns override message or null
+   - Result: scrpGuidance ?: guidance (SCRP takes priority)
+
+2. onEmptyDetect() method (line ~646):
+   - Called when YOLO finds no objects
+   - Uses getGlobalCriticalProximity() for independent depth check
+   - Triggers critical danger if close obstacle detected
+
+Data Dependencies:
+- Input: List<BoundingBox> from Detector
+- Input: depthMap (Array<FloatArray>) from DepthEstimator
+- Output: String? (override message or null)
+
+Coordination with Other Systems:
+- Darkness Detection: SCRP is suppressed when isDarknessActive is true
+- TTS System: SCRP messages bypass normal cooldowns for immediate delivery
+- Navigation Guidance: SCRP output replaces normal guidance when present
+
+
+================================================================================
+HOW: How does SCRP work?
+================================================================================
+
+SCRP implements two independent safety conditions:
+
+-------------------------------------------------------------------------------
+CONDITION 1: Identity Conflict Override
+-------------------------------------------------------------------------------
+Purpose: Catch flat barriers (walls, vehicles, stairs) that are detected with
+         high confidence but might be misclassified or not recognized as
+         immediate hazards.
+
+Logic:
+1. Identify the highest-confidence detection from the current frame
+2. Extract the base class name (removing position suffixes like "-left", "-center")
+3. Check if it's a hazard class:
+   - Stairs: Any class containing "stair"
+   - Vehicles: car, truck, bus, motorbike, motorcycle, bicycle, van
+4. Verify three conditions simultaneously:
+   a) Detection confidence ≥ 0.90 (very confident detection)
+   b) Object is a hazard class (stairs or vehicle)
+   c) Depth standard deviation ≤ 0.10 meters (flat, planar surface)
+5. If all conditions met → Return: "WARNING: Flat Barrier Ahead. Stop Immediately."
+
+Why This Works:
+- High confidence + flat depth = likely a wall/barrier, not a 3D object
+- Stairs and vehicles are inherently dangerous when close
+- Low depth variance indicates a planar surface (wall/barrier characteristic)
+
+Example Scenario:
+- YOLO detects "car" with 0.92 confidence
+- Depth shows object at 0.8m with std-dev of 0.08m (very flat)
+- SCRP triggers: "WARNING: Flat Barrier Ahead. Stop Immediately."
+
+-------------------------------------------------------------------------------
+CONDITION 2: False Negative Override
+-------------------------------------------------------------------------------
+Purpose: Catch obstacles that YOLO missed or detected with low confidence,
+         but depth data clearly shows are dangerously close.
+
+Logic:
+1. Identify the highest-confidence detection (even if confidence is low)
+2. Calculate the median depth at the object's center (using patch sampling)
+3. Check two conditions:
+   a) Detection confidence < 0.50 (low confidence - possibly missed)
+   b) Depth proximity ≤ 1.2 meters (dangerously close)
+4. If both conditions met → Return: "CRITICAL DANGER: Close Obstacle Detected. Stop Now!"
+
+Why This Works:
+- Low confidence often means detection uncertainty or partial occlusion
+- Depth is more reliable for proximity than detection confidence
+- 1.2m is a critical safety threshold for navigation assistance
+
+Example Scenario:
+- YOLO detects "person" with 0.35 confidence (uncertain)
+- Depth shows object at 0.9m (very close)
+- SCRP triggers: "CRITICAL DANGER: Close Obstacle Detected. Stop Now!"
+
+-------------------------------------------------------------------------------
+FALLBACK: Global Critical Proximity Check
+-------------------------------------------------------------------------------
+When: Activated in onEmptyDetect() when YOLO finds no objects at all
+
+Logic:
+1. Sample depth data from central region (20%-80% of width/height)
+2. Downsample to 48x48 grid for performance
+3. Filter valid depths (0.05m to 20m range)
+4. Calculate 10th percentile depth (robust to outliers)
+5. If 10th percentile ≤ 1.2m → Trigger critical danger warning
+
+Why This Works:
+- Catches obstacles that YOLO completely missed
+- 10th percentile is robust to depth noise and outliers
+- Central region focus avoids edge artifacts
+
+Example Scenario:
+- YOLO detects nothing (empty frame)
+- Depth shows 10th percentile at 0.8m in center region
+- SCRP triggers: "CRITICAL DANGER: Close Obstacle Detected. Stop Now!"
+
+-------------------------------------------------------------------------------
+TECHNICAL DETAILS
+-------------------------------------------------------------------------------
+
+Depth Analysis Methods:
+
+1. getBoxDepth():
+   - Samples a 5x5 patch around bounding box center
+   - Returns median depth in meters
+   - Used for Condition 2 proximity check
+
+2. getDepthStdDevMetersForBox():
+   - Samples 24x24 grid within bounding box (downsampled)
+   - Calculates standard deviation of depths
+   - Used for Condition 1 flatness check
+   - Returns null if insufficient valid pixels (< 9)
+
+3. getGlobalCriticalProximity():
+   - Samples 48x48 grid in central region (20%-80% bounds)
+   - Returns 10th percentile depth (robust proximity metric)
+   - Used for fallback when no detections
+
+Performance Considerations:
+- All depth sampling uses downsampling to maintain real-time performance
+- Depth calculations run on background threads (depthExecutor)
+- SCRP evaluation is lightweight (simple condition checks)
+
+Priority System:
+1. Darkness warnings (highest priority - interrupts everything)
+2. SCRP overrides (high priority - overrides normal guidance)
+3. Normal navigation guidance (standard priority)
+4. Wall detection / path clear (lowest priority)
+
+
+================================================================================
+COORDINATION WITH OTHER SYSTEMS
+================================================================================
+
+1. Detection Pipeline:
+   - SCRP receives filtered bounding boxes (0.5m to 5.0m distance filter)
+   - Operates on the same detections that generate normal guidance
+   - Does NOT modify detection results, only overrides guidance messages
+
+2. Depth Pipeline:
+   - SCRP uses the most recent depth map from DepthEstimator
+   - Depth map is updated asynchronously (every DEPTH_SKIP_INTERVAL frames)
+   - SCRP handles cases where depth map might be stale or null
+
+3. Speech System (TTS):
+   - SCRP messages bypass per-object cooldowns (immediate delivery)
+   - SCRP messages respect global speech cooldown (prevents spam)
+   - SCRP messages are queued if TTS is busy, but take priority in queue
+
+4. Darkness Detection:
+   - When isDarknessActive is true, SCRP overrides are suppressed
+   - Darkness warnings have absolute priority over SCRP
+   - This prevents conflicting safety messages during low-light conditions
+
+5. Navigation Guidance:
+   - Normal guidance is generated first (generateNavigationGuidance())
+   - SCRP evaluates and potentially overrides: finalGuidance = scrpGuidance ?: guidance
+   - If SCRP returns null, normal guidance is used
+
+
+================================================================================
+EXAMPLE FLOW
+================================================================================
+
+Scenario: User walking toward a wall that YOLO detects as "door" with 0.85
+          confidence, but depth shows it's flat and at 0.6m.
+
+Frame Processing:
+1. Camera captures frame → rotated and prepared
+2. Detection step: YOLO runs → detects "door-center" with 0.85 confidence
+3. Depth step: DepthEstimator runs → depth map shows flat surface at 0.6m
+4. Integration step:
+   a) Normal guidance generated: "door 0.6 meters, move left or right"
+   b) SCRP evaluates:
+      - Top detection: "door-center", confidence 0.85
+      - Base class: "door" (not a hazard class)
+      - Condition 1: FAIL (not stairs/vehicle)
+      - Condition 2: Check proximity...
+      - Depth at center: 0.6m (very close)
+      - Confidence: 0.85 (not < 0.50, so Condition 2 fails)
+      - SCRP returns: null
+   c) Final guidance: "door 0.6 meters, move left or right" (normal guidance used)
+
+Alternative Scenario: Same wall, but YOLO detects "car" with 0.92 confidence.
+
+Frame Processing:
+1-3. Same as above
+4. Integration step:
+   a) Normal guidance: "car 0.6 meters, move left or right"
+   b) SCRP evaluates:
+      - Top detection: "car-center", confidence 0.92
+      - Base class: "car" (IS a hazard class - vehicle)
+      - Condition 1: Check...
+      - Confidence: 0.92 (≥ 0.90) ✓
+      - Hazard class: "car" (vehicle) ✓
+      - Depth std-dev: Calculate... 0.08m (≤ 0.10m) ✓
+      - Condition 1: PASS → Return override
+   c) Final guidance: "WARNING: Flat Barrier Ahead. Stop Immediately." (SCRP override)
+
+Result: User receives critical safety warning instead of navigation suggestion.
+
+
+================================================================================
+CONFIGURATION & TUNING
+================================================================================
+
+Current Thresholds (hardcoded in MainActivity.kt):
+
+Condition 1 (Identity Conflict):
+- Confidence threshold: 0.90 (90% - very high confidence required)
+- Depth std-dev threshold: 0.10 meters (10cm - very flat surface)
+- Hazard classes: stairs, vehicles (car, truck, bus, etc.)
+
+Condition 2 (False Negative):
+- Confidence threshold: 0.50 (50% - low confidence trigger)
+- Proximity threshold: 1.2 meters (critical distance)
+
+Fallback (Global Proximity):
+- Proximity threshold: 1.2 meters (same as Condition 2)
+- Sampling region: 20%-80% of width/height (central focus)
+- Sampling grid: 48x48 (downsampled for performance)
+
+Tuning Considerations:
+- Lower confidence thresholds → More sensitive (more false positives)
+- Higher confidence thresholds → Less sensitive (might miss real dangers)
+- Lower proximity thresholds → Only very close obstacles trigger
+- Higher proximity thresholds → More warnings (potentially annoying)
+- Depth std-dev threshold controls flatness sensitivity (lower = stricter)
+
+
+================================================================================
+LIMITATIONS & FUTURE IMPROVEMENTS
+================================================================================
+
+Current Limitations:
+1. Hardcoded thresholds (not user-configurable)
+2. Only checks top detection (ignores other detections)
+3. Hazard class list is fixed (doesn't adapt to new classes)
+4. No temporal consistency (doesn't track SCRP triggers over time)
+5. Depth map might be stale (asynchronous updates)
+
+Potential Improvements:
+1. Adaptive thresholds based on environment (indoor vs outdoor)
+2. Multi-object SCRP evaluation (check all detections, not just top)
+3. Machine learning-based hazard classification
+4. Temporal filtering (require SCRP trigger across multiple frames)
+5. Depth map freshness checks (warn if depth is too old)
+6. User feedback loop (learn from user corrections)
+
+
+================================================================================
+SUMMARY
+================================================================================
+
+SCRP is a critical safety component that:
+- Acts as a safety governor to override normal navigation guidance
+- Uses multi-modal analysis (detection + depth) to catch dangerous situations
+- Implements two main conditions: identity conflict and false negative detection
+- Provides a fallback when YOLO completely misses obstacles
+- Coordinates with darkness detection, TTS, and navigation systems
+- Prioritizes user safety over navigation convenience
+
+The system is designed to be conservative (better to warn unnecessarily than
+miss a real danger) while maintaining real-time performance through efficient
+depth sampling and lightweight condition checks.
+
+================================================================================
+End of SCRP Overview
+================================================================================
+

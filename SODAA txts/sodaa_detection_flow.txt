@@ -1,0 +1,70 @@
+@startuml
+!theme plain
+skinparam backgroundColor #FFFFFF
+skinparam shadowing false
+skinparam defaultFontSize 12
+skinparam activityFontSize 10
+skinparam activityBackgroundColor #E8F4FD
+skinparam activityBorderColor #2E86AB
+skinparam activityFontColor #000000
+skinparam noteBackgroundColor #FFF2CC
+skinparam noteBorderColor #D6B656
+
+title SODAA - Detection Processing Flow (Simple Flowchart)
+
+start
+
+partition "MainActivity" {
+  :Receive detections from Detector;
+  :Any objects found?;
+}
+if (yes) then (yes)
+  partition "MainActivity" {
+    :Check where each object is on screen (left/center/right/above/below);
+    :Measure distance for each detected object at its center;
+    :Create a short guidance message (clear and safe);
+    :Run SCRP (Safety Governor) with detections + depth;
+    note right
+    SCRP can override guidance when:
+    - High-confidence hazard with flat depth → Stop immediately.
+    - Low-confidence detection but depth shows critical proximity → Critical danger.
+    If no rule triggers, keep normal guidance.
+    end note
+    :Select final guidance (SCRP override if present);
+  }
+  partition "OverlayView" {
+    :Draw boxes and show distance labels;
+  }
+  partition "TextToSpeech" {
+    :Speak the short guidance (respect cooldowns);
+    note right
+    Darkness state suppresses non-darkness messages.
+    Per-object and global cooldowns prevent repetition.
+    end note
+  }
+else (no)
+  partition "MainActivity" {
+    :Try to detect a wall using depth data (center strip);
+    :Is there a wall ahead?;
+  }
+  if (yes) then (yes)
+    partition "TextToSpeech" {
+      :Speak: "Wall ahead X meters";
+    }
+  else (no)
+    partition "TextToSpeech" {
+      :Speak: "Path clear, move forward";
+    }
+  endif
+  partition "OverlayView" {
+    :Clear any boxes or labels;
+  }
+endif
+
+partition "MainActivity" {
+  :Update HUD with simple timing and status info;
+}
+
+stop
+
+@enduml

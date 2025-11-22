@@ -1,0 +1,358 @@
+@startuml
+!theme plain
+skinparam backgroundColor #FFFFFF
+skinparam shadowing false
+skinparam defaultFontSize 12
+skinparam activityFontSize 10
+skinparam activityBackgroundColor #E8F4FD
+skinparam activityBorderColor #2E86AB
+skinparam activityFontColor #000000
+skinparam noteBackgroundColor #FFF2CC
+skinparam noteBorderColor #D6B656
+
+title SODAA Navigation Assistance System - Overall Application Flow
+
+start
+
+:App Launch;
+note right: MainActivity.onCreate()
+
+:Initialize UI Components;
+note right: ActivityMainBinding, OverlayView
+
+:Create Background Threads;
+note right: cameraExecutor, detectionExecutor, depthExecutor
+
+:Initialize TTS System;
+note right: TextToSpeech with US locale
+
+:Load AI Models;
+note right: YOLOv8 (Object Detection)\nMiDaS-V2 (Depth Estimation)
+
+:Setup Camera System;
+note right: CameraX Preview + ImageAnalysis
+
+:Check Camera Permissions;
+if (Permissions Granted?) then (yes)
+  :Start Camera Preview;
+else (no)
+  :Request Permissions;
+  stop
+endif
+
+:Initialize Demo Data;
+note right: Ground truth boxes for IoU testing
+
+:Wait for All Systems Ready;
+note right: TTS + Detector + Depth + Camera
+
+:Show "System Ready" Message;
+note right: Display delegate type being used
+
+:Start Real-time Processing Loop;
+
+repeat
+  :Capture Camera Frame;
+  note right: ImageProxy from CameraX
+  
+  :Copy Frame to Bitmap Buffer;
+  note right: Reuse buffer for efficiency
+  
+  :Rotate Frame for Display;
+  note right: Handle device orientation
+  
+  :Record Frame Timestamp;
+  
+  :Execute 3-Step Pipeline;
+  
+  if (Step 0: Detection Frame?) then (yes)
+    :Check Darkness Level;
+    note right: Sample pixels for brightness
+    
+    if (Too Dark?) then (yes)
+      :Trigger Darkness Warning;
+      note right: "Low light detected, be careful"
+      :Vibrate Device;
+    else (no)
+    endif
+    
+    :Run Object Detection;
+    note right: YOLOv8 inference on detectionExecutor
+    
+    :Preprocess Image;
+    note right: Resize, normalize, convert to tensor
+    
+    :Execute AI Model;
+    note right: Extract bounding boxes with confidence
+    
+    :Postprocess Results;
+    note right: Apply NMS, assign regions\n(left/center/right/above/below)
+    
+    :Send Results to MainActivity;
+    note right: onDetect() or onEmptyDetect()
+    
+  elseif (Step 1: Depth Frame?) then (yes)
+    :Run Depth Estimation;
+    note right: MiDaS-V2 inference on depthExecutor
+    
+    :Preprocess Image;
+    note right: Resize to 256x256, RGB conversion
+    
+    :Execute AI Model;
+    note right: Generate depth map
+    
+    :Convert Raw Depth to Meters;
+    note right: Formula: meters = 1.0 / (raw * 0.0025)
+    
+    :Update Depth Map;
+    note right: Store in depthMap variable
+    
+    :Update Overlay Display;
+    note right: Send to OverlayView
+    
+  elseif (Step 2: Integration Frame?) then (yes)
+    :Process Speech Queue;
+    note right: Handle queued guidance messages
+    
+  endif
+  
+  :Increment Frame Counter;
+  
+repeat while (App Running?)
+
+stop
+
+@enduml
+
+@startuml
+!theme plain
+skinparam backgroundColor #FFFFFF
+skinparam shadowing false
+skinparam defaultFontSize 12
+skinparam activityFontSize 10
+skinparam activityBackgroundColor #E8F4FD
+skinparam activityBorderColor #2E86AB
+skinparam activityFontColor #000000
+skinparam noteBackgroundColor #FFF2CC
+skinparam noteBorderColor #D6B656
+
+title SODAA System - Detection Processing Flow
+
+start
+
+:Receive Detection Results;
+note right: From Detector.onDetect()
+
+if (Objects Detected?) then (yes)
+  :Analyze Spatial Regions;
+  note right: Check left/center/right/above/below occupancy
+  
+  :Calculate Object Distances;
+  note right: Use depth map for each bounding box
+  
+  :Generate Navigation Guidance;
+  note right: Based on region analysis and distances
+  
+  :Check Object Persistence;
+  note right: Avoid repeating same guidance
+  
+  if (Should Speak Guidance?) then (yes)
+    :Add to Speech Queue;
+    note right: Respect cooldowns and priorities
+    
+    :Speak Guidance;
+    note right: "Person 2.1 meters ahead, move left"
+  else (no)
+  endif
+  
+  :Update Visual Overlay;
+  note right: Draw bounding boxes with distances
+  
+else (no)
+  :Check for Wall Detection;
+  note right: Analyze depth map for planar surfaces
+  
+  if (Wall Detected?) then (yes)
+    :Calculate Wall Distance;
+    note right: Use depth statistics
+    
+    :Speak Wall Warning;
+    note right: "Wall ahead 1.5 meters"
+  else (no)
+    :Speak Clear Path;
+    note right: "Path clear, move forward"
+  endif
+  
+  :Clear Visual Overlay;
+endif
+
+:Update HUD Metrics;
+note right: Show timing, accuracy, IoU stats
+
+stop
+
+@enduml
+
+@startuml
+!theme plain
+skinparam backgroundColor #FFFFFF
+skinparam shadowing false
+skinparam defaultFontSize 12
+skinparam activityFontSize 10
+skinparam activityBackgroundColor #E8F4FD
+skinparam activityBorderColor #2E86AB
+skinparam activityFontColor #000000
+skinparam noteBackgroundColor #FFF2CC
+skinparam noteBorderColor #D6B656
+
+title SODAA System - Speech and Safety Flow
+
+start
+
+:Receive Guidance Request;
+note right: From navigation logic
+
+:Check Darkness Status;
+if (Darkness Active?) then (yes)
+  if (Darkness Guidance?) then (yes)
+    :Interrupt Current Speech;
+    note right: High priority safety message
+    
+    :Speak Darkness Warning;
+    note right: "Low light detected, please be careful"
+    
+    :Vibrate Device;
+    note right: Physical alert
+    
+    stop
+  else (no)
+    :Block Non-Darkness Guidance;
+    note right: Mute other messages during darkness
+    stop
+  endif
+else (no)
+endif
+
+:Check Speech Cooldowns;
+if (Global Cooldown Active?) then (yes)
+  :Add to Speech Queue;
+  note right: Wait for cooldown to expire
+  stop
+else (no)
+endif
+
+:Check Object Cooldowns;
+if (Object Cooldown Active?) then (yes)
+  :Skip This Guidance;
+  note right: Avoid repeating same object warning
+  stop
+else (no)
+endif
+
+:Check TTS Status;
+if (TTS Ready?) then (yes)
+  if (Currently Speaking?) then (yes)
+    :Add to Speech Queue;
+    note right: Queue for later processing
+  else (no)
+    :Speak Immediately;
+    note right: Process guidance message
+    
+    :Update Speech Timestamps;
+    note right: Track last spoken time
+    
+    :Set Speaking Flag;
+  endif
+else (no)
+  :Add to Speech Queue;
+  note right: Wait for TTS initialization
+endif
+
+stop
+
+@enduml
+
+@startuml
+!theme plain
+skinparam backgroundColor #FFFFFF
+skinparam shadowing false
+skinparam defaultFontSize 12
+skinparam activityFontSize 10
+skinparam activityBackgroundColor #E8F4FD
+skinparam activityBorderColor #2E86AB
+skinparam activityFontColor #000000
+skinparam noteBackgroundColor #FFF2CC
+skinparam noteBorderColor #D6B656
+
+title SODAA System - Component Architecture
+
+rectangle "Main Application" {
+  [MainActivity] as Main
+  [OverlayView] as Overlay
+  [ActivityMainBinding] as Binding
+}
+
+rectangle "AI Processing" {
+  [Detector] as Det
+  [DepthEstimator] as Depth
+  [DelegateManager] as Delegate
+}
+
+rectangle "Data Models" {
+  [BoundingBox] as Box
+  [Constants] as Const
+  [MetaData] as Meta
+}
+
+rectangle "Utilities" {
+  [IoUCalculator] as IoU
+  [BenchmarkMetrics] as Bench
+}
+
+rectangle "External Systems" {
+  [CameraX] as Camera
+  [TextToSpeech] as TTS
+  [TensorFlow Lite] as TFLite
+}
+
+Main --> Det : "detect()"
+Main --> Depth : "estimateDepth()"
+Main --> Overlay : "setResults()"
+Main --> TTS : "speakGuidance()"
+
+Det --> TFLite : "YOLOv8 Model"
+Depth --> TFLite : "MiDaS-V2 Model"
+Det --> Delegate : "GPU/CPU Selection"
+Depth --> Delegate : "GPU/CPU Selection"
+
+Det --> Box : "Creates BoundingBox"
+Det --> Meta : "Load Labels"
+Main --> Const : "Model Paths"
+
+Overlay --> Box : "Draws BoundingBox"
+Main --> Camera : "Frame Capture"
+Main --> IoU : "Calculate Accuracy"
+Main --> Bench : "Performance Metrics"
+
+note right of Main
+  Central coordinator
+  - Manages pipeline
+  - Handles callbacks
+  - Generates guidance
+end note
+
+note right of Det
+  Object Detection
+  - YOLOv8 inference
+  - Region assignment
+  - NMS filtering
+end note
+
+note right of Depth
+  Depth Estimation
+  - MiDaS-V2 inference
+  - Raw to meters conversion
+  - Wall detection
+end note
+
+@enduml

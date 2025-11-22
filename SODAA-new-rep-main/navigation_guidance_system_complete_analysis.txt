@@ -1,0 +1,574 @@
+================================================================================
+                    SODAA NAVIGATION GUIDANCE SYSTEM
+                        COMPLETE ANALYSIS & DOCUMENTATION
+================================================================================
+
+SYSTEM OVERVIEW
+===============
+The SODAA (Spatial Object Detection and Audio Assistance) system provides real-time 
+navigation guidance for visually impaired users through computer vision, depth estimation, 
+and text-to-speech synthesis. The guidance system prioritizes safety through a hierarchical 
+approach that addresses immediate hazards before providing general navigation suggestions.
+
+SYSTEM NAME & COMPONENTS
+========================
+Official Name: SODAA Navigation Guidance System
+Core Components:
+- Object Detection (YOLOv8)
+- Monocular Depth Estimation (MiDaS-V2)
+- Spatial Region Analysis
+- Text-to-Speech (TTS) Guidance
+- Darkness Detection
+- Wall Detection
+- Object Persistence Tracking
+
+================================================================================
+1. SPATIAL REGION DEFINITIONS
+================================================================================
+
+The system divides the camera view into 5 distinct regions for guidance:
+
+1.1 REGION BOUNDARIES (Normalized Coordinates 0.0-1.0)
+-------------------------------------------------------
+- ABOVE Region: y2 < 0.15 (top 15% of screen height)
+- BELOW Region: y1 > 0.85 (bottom 15% of screen height)  
+- LEFT Region: x2 < 0.333 (left 1/3 of screen width)
+- RIGHT Region: x1 > 0.667 (right 1/3 of screen width)
+- CENTER Region: 0.333 < x < 0.667 AND 0.15 < y < 0.85 (middle area)
+
+1.2 REGION DETECTION LOGIC
+---------------------------
+Location: MainActivity.kt lines 1008-1036 (analyzeRegions function)
+- Objects are classified into regions based on their bounding box coordinates
+- Region assignment follows priority: above → below → left → right → center
+- Each object gets labeled as "className-region" (e.g., "person-left")
+
+================================================================================
+2. GUIDANCE CONDITION HIERARCHY & PRIORITY SYSTEM
+================================================================================
+
+The system follows a strict priority hierarchy for safety:
+
+2.1 PRIORITY LEVEL 1: DARKNESS DETECTION (HIGHEST PRIORITY)
+------------------------------------------------------------
+Conditions:
+- Brightness < 30.0 (DARKNESS_BRIGHTNESS_THRESHOLD)
+- Consecutive dark frames >= 5 (DARKNESS_THRESHOLD)
+- Cooldown period: 5000ms between warnings
+
+Actions:
+- Blocks ALL other navigation guidance
+- Triggers immediate warning: "Low light detected, please be careful"
+- Uses high-priority TTS (can interrupt other speech)
+- Optional vibration feedback
+- Overrides all other system recommendations
+
+2.2 PRIORITY LEVEL 2: WALL DETECTION (SECOND PRIORITY)
+------------------------------------------------------
+Conditions:
+- No objects detected (empty detection)
+- Depth analysis shows planar surface (low standard deviation ≤ 0.40m)
+- Distance range: 0.4m to 5.0m (WALL_MIN_DISTANCE_M to WALL_MAX_DISTANCE_M)
+- Persistence: detected across 2+ consecutive frames
+
+Actions:
+- "Wall ahead X.X meters" (when wall detected)
+- "Path clear, move forward" (when no wall detected)
+- Only active when lighting is adequate (not in darkness)
+
+2.3 PRIORITY LEVEL 3: OBJECT-BASED GUIDANCE (THIRD PRIORITY)
+-------------------------------------------------------------
+Only active when:
+- Lighting is adequate (not in darkness)
+- Objects are detected within 0.5m to 5.0m range
+- Objects have moved significantly or are new
+
+================================================================================
+3. COMPLETE GUIDANCE CONDITIONS & RULES
+================================================================================
+
+3.1 BELOW REGION CONDITIONS (IMMEDIATE STOP)
+---------------------------------------------
+Condition: Objects detected in below region (y1 > 0.85)
+Priority: HIGHEST among object guidance
+Action: Immediate stop command
+Reason: Ground-level obstacles pose tripping/collision risk
+Guidance: "[ObjectName] [distance] - Stop immediately"
+
+3.2 ABOVE REGION CONDITIONS (HEAD WARNING)
+-------------------------------------------
+Condition: Objects detected in above region (y2 < 0.15)
+Priority: HIGH (when lateral path is clear)
+Action: Head positioning warning
+Guidance: "[ObjectName] [distance] - Lower your head"
+Note: Only triggers when left, center, and right regions are clear
+
+3.3 CENTER REGION CONDITIONS (LATERAL NAVIGATION)
+-------------------------------------------------
+When center region is occupied, system evaluates available lateral space:
+
+3.3.1 Center + Both Sides Clear
+Condition: centerOccupied = true, leftOccupied = false, rightOccupied = false
+Guidance: "[ObjectName] [distance], move left or right"
+
+3.3.2 Center + Left Clear Only  
+Condition: centerOccupied = true, leftOccupied = false, rightOccupied = true
+Guidance: "[ObjectName] [distance], move left"
+
+3.3.3 Center + Right Clear Only
+Condition: centerOccupied = true, leftOccupied = true, rightOccupied = false  
+Guidance: "[ObjectName] [distance], move right"
+
+3.3.4 Center + Both Sides Blocked
+Condition: centerOccupied = true, leftOccupied = true, rightOccupied = true
+Guidance: "Stop, [ObjectName] very close" (if distance ≤ 1.0m)
+         OR "[ObjectName] ahead" (if distance > 1.0m)
+
+3.4 LEFT REGION CONDITIONS (MOVE RIGHT)
+---------------------------------------
+3.4.1 Left Only Occupied
+Condition: leftOccupied = true, centerOccupied = false, rightOccupied = false
+Guidance: "[ObjectName] [distance], move right"
+
+3.4.2 Left + Center Occupied  
+Condition: leftOccupied = true, centerOccupied = true, rightOccupied = false
+Guidance: "[ObjectName] [distance], move further right"
+
+3.5 RIGHT REGION CONDITIONS (MOVE LEFT)
+----------------------------------------
+3.5.1 Right Only Occupied
+Condition: rightOccupied = true, centerOccupied = false, leftOccupied = false
+Guidance: "[ObjectName] [distance], move left"
+
+3.5.2 Right + Center Occupied
+Condition: rightOccupied = true, centerOccupied = true, leftOccupied = false  
+Guidance: "[ObjectName] [distance], move further left"
+
+3.6 DISTANCE-BASED URGENCY CONDITIONS
+-------------------------------------
+3.6.1 Critical Distance (≤ 1.0 meters)
+Condition: Any object within 1.0 meter
+Action: Override normal guidance with urgent stop
+Guidance: "Stop, [ObjectName] very close"
+
+3.6.2 Safe Distance Range
+Condition: Objects between 0.5m - 5.0m
+Action: Normal guidance based on spatial regions
+Note: Objects outside 0.5m-5.0m range are filtered out
+
+================================================================================
+4. WHEN THE SYSTEM WORKS (ACTIVATION CONDITIONS)
+================================================================================
+
+4.1 SYSTEM READINESS REQUIREMENTS
+----------------------------------
+All components must be initialized:
+- TTS Ready (TextToSpeech initialized)
+- Detector Ready (YOLOv8 model loaded)
+- Depth Ready (MiDaS model loaded)  
+- Camera Ready (CameraX pipeline active)
+
+4.2 GUIDANCE ACTIVATION CONDITIONS
+------------------------------------
+Guidance is generated when:
+- Objects detected with confidence ≥ 0.3 (CONFIDENCE_THRESHOLD)
+- Objects pass Non-Maximum Suppression (IoU < 0.5)
+- Objects are within 0.5m-5.0m distance range
+- Objects have moved significantly or are new (persistence tracking)
+- Lighting is adequate (brightness ≥ 30.0)
+- Speech cooldown period has elapsed (1000ms global, 1000ms per-object)
+
+4.3 GUIDANCE SUPPRESSION CONDITIONS
+------------------------------------
+Guidance is blocked when:
+- Darkness detected (brightness < 30.0)
+- TTS not ready
+- Speech already in progress
+- Object hasn't moved significantly
+- Within cooldown periods
+
+================================================================================
+5. HOW THE SYSTEM WORKS (TECHNICAL FLOW)
+================================================================================
+
+5.1 MAIN PROCESSING PIPELINE
+-----------------------------
+Location: MainActivity.kt lines 238-346 (imageAnalyzer)
+
+Step 1: Frame Capture
+- Camera captures frame
+- Bitmap buffer created/resized
+- Frame timestamp recorded
+
+Step 2: Pipeline Execution (3-step cycle)
+- Step 0: Object Detection (YOLOv8 inference)
+- Step 1: Depth Estimation (MiDaS inference) 
+- Step 2: Reserved (no-op)
+
+Step 3: Result Processing
+- Detection results processed in onDetect()
+- Depth results processed in depth pipeline
+- Guidance generated and spoken
+
+5.2 OBJECT DETECTION FLOW
+--------------------------
+Location: Detector.kt lines 99-136
+
+Step 1: Preprocessing
+- Resize bitmap to model input size
+- Normalize pixel values (mean=0, std=255)
+- Convert to tensor format
+
+Step 2: Inference
+- Run YOLOv8 model
+- Extract bounding boxes with confidence scores
+- Apply confidence threshold (≥ 0.3)
+
+Step 3: Postprocessing  
+- Convert coordinates to normalized format
+- Assign region labels (above/below/left/right/center)
+- Apply Non-Maximum Suppression (IoU < 0.5)
+- Return filtered bounding boxes
+
+5.3 DEPTH ESTIMATION FLOW
+--------------------------
+Location: DepthEstimator.kt lines 73-185
+
+Step 1: Preprocessing
+- Resize input to model size (typically 256x256)
+- Convert RGB to model input format
+- Handle quantization if needed
+
+Step 2: Inference
+- Run MiDaS-V2 model
+- Extract raw depth values
+- Dequantize if necessary
+
+Step 3: Conversion
+- Convert raw depth to meters using scale factor (0.0025)
+- Formula: meters = 1.0 / (rawValue * 0.0025)
+- Return 2D depth array
+
+5.4 GUIDANCE GENERATION FLOW
+-----------------------------
+Location: MainActivity.kt lines 1039-1169 (generateNavigationGuidance)
+
+Step 1: Region Analysis
+- Analyze which regions contain objects
+- Determine occupancy status for each region
+
+Step 2: Priority Evaluation
+- Check below region first (immediate stop)
+- Check above region (head warning)
+- Check center region (lateral navigation)
+- Check left/right regions (directional guidance)
+
+Step 3: Distance Integration
+- Calculate object distances from depth map
+- Apply distance-based urgency rules
+- Generate contextual guidance messages
+
+Step 4: Speech Delivery
+- Check speech cooldowns and darkness status
+- Queue or speak guidance immediately
+- Track object movement for persistence
+
+================================================================================
+6. OBJECT PERSISTENCE & MOVEMENT TRACKING
+================================================================================
+
+6.1 MOVEMENT DETECTION THRESHOLDS
+-----------------------------------
+Location: MainActivity.kt lines 998-1001
+
+- MOVEMENT_THRESHOLD = 0.02f (normalized coordinate movement)
+- DEPTH_THRESHOLD = 0.30f (meters difference)
+- OBJECT_PERSISTENCE_FRAMES = 5 (frames before considering object 'old')
+
+6.2 TRACKING LOGIC
+------------------
+Location: MainActivity.kt lines 586-615
+
+An object is considered "moved" if:
+- It's a new object (not in history)
+- Position changed > 0.02 normalized units
+- Depth changed > 0.30 meters
+- More than 5 frames since last detection
+
+6.3 SPEECH COOLDOWN SYSTEM
+--------------------------
+Location: MainActivity.kt lines 903-907
+
+- Global cooldown: 1000ms between any speech
+- Per-object cooldown: 1000ms per object type
+- Darkness warnings bypass cooldowns (immediate)
+- Speech queue system for queuing guidance
+
+================================================================================
+7. DEPTH CONVERSION & DISTANCE CALCULATION
+================================================================================
+
+7.1 RAW DEPTH TO METERS CONVERSION
+-----------------------------------
+Location: MainActivity.kt lines 981-984
+
+Formula: meters = 1.0 / (rawValue * DEPTH_SCALE_FACTOR)
+Where DEPTH_SCALE_FACTOR = 0.0025f
+
+7.2 OBJECT DISTANCE CALCULATION
+--------------------------------
+Location: MainActivity.kt lines 894-901 (getBoxDepth)
+
+Process:
+1. Calculate bounding box center coordinates
+2. Map to depth array indices
+3. Extract median depth from 5x5 patch around center
+4. Convert raw depth to meters
+5. Return distance in meters
+
+7.3 DISTANCE FILTERING
+-----------------------
+Location: MainActivity.kt line 566
+
+Objects are filtered to only include those within:
+- Minimum distance: 0.5 meters
+- Maximum distance: 5.0 meters
+Objects outside this range are ignored for guidance
+
+================================================================================
+8. WALL DETECTION SYSTEM
+================================================================================
+
+8.1 WALL DETECTION CONDITIONS
+------------------------------
+Location: MainActivity.kt lines 932-979 (detectWallFromDepth)
+
+Wall is detected when:
+- Central vertical strip (30%-70% of width) analyzed
+- Standard deviation ≤ 0.40m (WALL_STD_THRESHOLD_M)
+- Distance range: 0.4m - 5.0m (WALL_MIN_DISTANCE_M to WALL_MAX_DISTANCE_M)
+- At least 50% of sampled pixels are valid (WALL_MIN_VALID_RATIO)
+- Detected across 2+ consecutive frames (WALL_PERSISTENCE_FRAMES)
+
+8.2 WALL GUIDANCE CONDITIONS
+-----------------------------
+- Wall detected: "Wall ahead X.X meters"
+- No wall: "Path clear, move forward"
+- Only active when no objects detected and lighting adequate
+
+================================================================================
+9. DARKNESS DETECTION SYSTEM
+================================================================================
+
+9.1 DARKNESS DETECTION CONDITIONS
+---------------------------------
+Location: MainActivity.kt lines 1211-1257 (checkDarkness)
+
+Darkness is detected when:
+- Average luminance < 30.0 (DARKNESS_BRIGHTNESS_THRESHOLD)
+- Consecutive dark frames ≥ 5 (DARKNESS_THRESHOLD)
+- Cooldown period: 5000ms between warnings
+
+9.2 DARKNESS EFFECTS
+---------------------
+- Blocks ALL navigation guidance
+- Triggers immediate warning: "Low light detected, please be careful"
+- Uses high-priority TTS (can interrupt other speech)
+- Optional vibration feedback
+- Overrides all other system recommendations
+
+================================================================================
+10. COMPLETE GUIDANCE MESSAGE EXAMPLES
+================================================================================
+
+10.1 BELOW REGION GUIDANCE
+---------------------------
+"person-below 1.2 meters - Stop immediately"
+
+10.2 ABOVE REGION GUIDANCE  
+---------------------------
+"person-above 2.5 meters - Lower your head"
+
+10.3 CENTER REGION GUIDANCE
+----------------------------
+"person-center 1.8 meters, move left or right"
+"person-center 0.8 meters, move right" 
+"Stop, person-center very close"
+
+10.4 LATERAL REGION GUIDANCE
+----------------------------
+"person-left 2.1 meters, move right"
+"person-right 1.5 meters, move left"
+"person-left 1.3 meters, move further right"
+
+10.5 WALL GUIDANCE
+------------------
+"Wall ahead 3.2 meters"
+"Path clear, move forward"
+
+10.6 DARKNESS GUIDANCE
+-----------------------
+"Low light detected, please be careful"
+
+================================================================================
+11. SYSTEM INTEGRATION POINTS
+================================================================================
+
+11.1 CAMERA INTEGRATION
+-----------------------
+- Uses CameraX for camera access
+- Processes frames in RGBA_8888 format
+- Handles rotation and mirroring for front camera
+- Maintains aspect ratio and resolution
+
+11.2 TTS INTEGRATION
+--------------------
+- Uses Android TextToSpeech API
+- Supports interruption and queuing
+- Implements cooldown and priority systems
+- Handles utterance progress callbacks
+
+11.3 UI INTEGRATION
+-------------------
+- OverlayView displays bounding boxes and regions
+- HUD shows timing and accuracy metrics
+- Loading overlay during initialization
+- Real-time status updates
+
+================================================================================
+12. CONFIGURATION PARAMETERS
+================================================================================
+
+12.1 DETECTION PARAMETERS
+--------------------------
+- CONFIDENCE_THRESHOLD = 0.3F
+- IOU_THRESHOLD = 0.5F
+- INPUT_MEAN = 0f
+- INPUT_STANDARD_DEVIATION = 255f
+
+12.2 REGION PARAMETERS
+-----------------------
+- REGION_ABOVE_NORMALIZED = 0.15f
+- REGION_BELOW_NORMALIZED = 0.15f  
+- REGION_SIDE_WIDTH = 1f / 3f
+
+12.3 MOVEMENT PARAMETERS
+-------------------------
+- MOVEMENT_THRESHOLD = 0.02f
+- DEPTH_THRESHOLD = 0.30f
+- OBJECT_PERSISTENCE_FRAMES = 5
+
+12.4 DARKNESS PARAMETERS
+-------------------------
+- DARKNESS_BRIGHTNESS_THRESHOLD = 30.0f
+- DARKNESS_THRESHOLD = 5 (consecutive frames)
+- DARKNESS_WARNING_COOLDOWN_MS = 5000L
+
+12.5 WALL PARAMETERS
+---------------------
+- WALL_STD_THRESHOLD_M = 0.40f
+- WALL_MIN_VALID_RATIO = 0.50f
+- WALL_MAX_DISTANCE_M = 5.0f
+- WALL_MIN_DISTANCE_M = 0.4f
+- WALL_PERSISTENCE_FRAMES = 2
+
+12.6 SPEECH PARAMETERS
+----------------------
+- SPEECH_COOLDOWN_MS = 1000L
+- OBJECT_ALERT_COOLDOWN_MS = 1000L
+- VIBRATION_COOLDOWN_MS = 1000L
+
+12.7 DEPTH PARAMETERS
+---------------------
+- DEPTH_SCALE_FACTOR = 0.0025f
+- Distance filtering: 0.5m - 5.0m
+
+================================================================================
+13. ERROR HANDLING & EDGE CASES
+================================================================================
+
+13.1 DETECTION FAILURES
+-----------------------
+- Empty detection results → Wall detection or "Path clear"
+- Low confidence detections → Filtered out
+- Invalid bounding boxes → Skipped
+
+13.2 DEPTH FAILURES
+-------------------
+- Invalid depth values → "unknown distance"
+- Out of range distances → Filtered out
+- Depth calculation errors → Graceful fallback
+
+13.3 TTS FAILURES
+-----------------
+- TTS not ready → Queue guidance
+- Speech errors → Reset speaking state
+- Interruption failures → Continue processing
+
+13.4 CAMERA FAILURES
+--------------------
+- Permission denied → Request permissions
+- Camera unavailable → Show error message
+- Frame processing errors → Skip frame
+
+================================================================================
+14. PERFORMANCE CONSIDERATIONS
+================================================================================
+
+14.1 PROCESSING PIPELINE
+-----------------------
+- 3-step pipeline reduces computational load
+- Detection and depth run on separate threads
+- Frame skipping for depth estimation (DEPTH_SKIP_INTERVAL = 1)
+
+14.2 MEMORY MANAGEMENT
+----------------------
+- Bitmap buffer reuse for efficiency
+- Depth array caching
+- Object history cleanup
+
+14.3 BATTERY OPTIMIZATION
+-------------------------
+- Efficient delegate selection (GPU/CPU/NNAPI)
+- Frame rate throttling
+- Background processing optimization
+
+================================================================================
+15. TESTING & VALIDATION
+================================================================================
+
+15.1 GROUND TRUTH TESTING
+--------------------------
+- Demo ground truth boxes for IoU calculation
+- Synthetic depth accuracy metrics
+- Performance benchmarking
+
+15.2 REGION TESTING
+-------------------
+- Region boundary validation
+- Multi-object scenario testing
+- Edge case handling
+
+15.3 GUIDANCE TESTING
+---------------------
+- Message generation validation
+- Speech delivery testing
+- Cooldown system verification
+
+================================================================================
+CONCLUSION
+================================================================================
+
+The SODAA Navigation Guidance System provides comprehensive, safety-prioritized 
+navigation assistance through a sophisticated multi-modal approach. The system's 
+hierarchical guidance conditions ensure that critical safety concerns (darkness, 
+immediate proximity) are addressed before general navigation suggestions, making 
+it suitable for real-world deployment in assistive technology applications.
+
+The modular design allows for easy configuration and adaptation to different 
+use cases, while the robust error handling and performance optimizations ensure 
+reliable operation in various environmental conditions.
+
+================================================================================
+END OF DOCUMENTATION
+================================================================================
